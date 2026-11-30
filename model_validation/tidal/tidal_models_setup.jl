@@ -51,7 +51,7 @@ const SOURCES = Dict(
     "ROMS_GLORYSparent" => (kind = :roms, data = P.base * "design_1116_cmems_2700/after_joint/", grid = P.grid,
                             label = "ROMS 2700 m (GLORYS parent)"),
     "ROMS_HYCOMdetide"  => (kind = :roms, data = P.base * "design_1124_hycom_detide_2700/after_joint/", grid = P.grid,
-                            label = "ROMS 2700 m (HYCOM detided + tide)"),
+                            label = "ROMS 2700 m (HYCOM detide)"),
     "HYCOM"             => (kind = :hycom, data = P.pdata * "HYCOM_DATA_NC_2700m_1104/", prefix = "hycom_", gkind = "grd",
                             label = "HYCOM"),
     "NCOM2700"          => (kind = :ncom, data = P.pdata * "NCOM_DATA_NC_2700/", prefix = "", gkind = "lthick",

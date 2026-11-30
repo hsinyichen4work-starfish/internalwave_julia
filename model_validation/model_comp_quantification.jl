@@ -31,14 +31,14 @@ figure_path = "/home/hsinyi/figure/20261129_model_comp_quant"   # 20261120: befo
 models = [
     "design_1113_hycom_2700" => "ROMS 2700m (HYCOM parent)",
     "design_1116_cmems_2700" => "ROMS 2700m (GLORYS parent)",
-    "design_1124_hycom_detide_2700" => "ROMS 2700m (HYCOM detided + own tide)",
+    "design_1124_hycom_detide_2700" => "ROMS 2700m (HYCOM detide)",
     # "amazon_900m_dbry_0927"  => "ROMS 900m (dbry_0927)",   # left out: its domain is too small for the comparison
     "HYCOM"                  => "HYCOM GOFS 3.5 1/25°",
     "NCOM"                   => "NCOM 2700m",
     "CMEMS"                  => "GLORYS 1/12°",
 ]
 short_of = Dict("design_1113_hycom_2700" => "ROMS H", "design_1116_cmems_2700" => "ROMS G",
-                "design_1124_hycom_detide_2700" => "ROMS HT",
+                "design_1124_hycom_detide_2700" => "ROMS HD",
                 "HYCOM" => "HYCOM", "NCOM" => "NCOM", "CMEMS" => "GLORYS")
 refs = ["HYCOM", "CMEMS"]            # reference models for the similarity: HYCOM and GLORYS (CMEMS)
 

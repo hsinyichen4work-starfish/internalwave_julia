@@ -44,7 +44,7 @@ sources = [
     Source("ncom900",    "NCOM 900m",                "/home/hsinyi/roms_data/NCOM_mooring/NCOM_<moor>.nc"),
     Source("roms_glorys", "ROMS 2700m (GLORYS parent)", "/home/hsinyi/roms_data/mooring_ext_model/design_1116_cmems_2700/<moor>.nc",
            roms_grd_1104, roms_edata_1104),
-    Source("roms_hycom_tide", "ROMS 2700m (HYCOM detided + own tide)",
+    Source("roms_hycom_tide", "ROMS 2700m (HYCOM detide)",
            "/home/hsinyi/roms_data/mooring_ext_model/design_1124_hycom_detide_2700/<moor>.nc",
            roms_grd_1104, roms_edata_1104),
     Source("glorys",      "GLORYS 1/12°",              "/home/hsinyi/roms_data/GLOBAL_mooring/GLOBAL_<moor>.nc"),
@@ -405,7 +405,7 @@ src_style = Dict(
     "hycom"      => (color = "#eb6834", short = "HYCOM"),       # takes NCOM 900m's place (third_model)
     "ncom2700"   => (color = "#c9a400", short = "NCOM 2700m"),
     "roms_glorys" => (color = "#8e44ad", short = "ROMS 2700m G"),
-    "roms_hycom_tide" => (color = "#17a2b8", short = "ROMS 2700m HT"),
+    "roms_hycom_tide" => (color = "#17a2b8", short = "ROMS 2700m HD"),
     "glorys"      => (color = "#2e9d5b", short = "GLORYS"),
     "french"     => (color = :black,    short = "Mooring"),
 )

@@ -46,6 +46,8 @@ include("/home/hchen54/internalwave_julia/wave_meanflow/mode_check.jl")        #
 include("/home/hchen54/internalwave_julia/wave_meanflow/gradients.jl")         # prep for An / Rn: rho_spacing, hor_deriv, ddz_*, grad2d, mode0
 include("/home/hchen54/internalwave_julia/wave_meanflow/Ans.jl")               # step 10: An terms (An1 .. An5)
 include("/home/hchen54/internalwave_julia/wave_meanflow/Rns.jl")               # step 11: Rn terms (Rn1 ..)
+include("/home/hchen54/internalwave_julia/wave_meanflow/mask_terms.jl")        # step 12: mask (edge, sponge, shelf) + masked area integrals
+include("/home/hchen54/internalwave_julia/wave_meanflow/time_mean_terms.jl")   # step 13: time mean of the An / Rn terms (windows 2-9)
 
 # ============================================================================
 # (0) directories
@@ -119,7 +121,7 @@ println("$(win.nwin) windows")
 const WINDOWS  = haskey(ENV, "WMF_WINDOWS") ? vec(collect(eval(Meta.parse(ENV["WMF_WINDOWS"])))) : collect(1:win.nwin)
 const mean_root = joinpath(out_dir, @sprintf("L%gh_ov%.2f", WINDOW_LENGTH, WINDOW_OVERLAP))   # one folder per variable
 # WMF_STEPS = "2,5" runs only those sections (2 means, 3 B/N², 4 modes, 5-6 wave parts + bands, 7 barotropic part,
-# 8-9 baroclinic part -> modal amplitudes, 9.5 mode checks, 10 An terms);
+# 8-9 baroclinic part -> modal amplitudes, 9.5 mode checks, 10 An terms, 11 Rn terms, 12 mask + masked area integrals, 13 time mean);
 # default all.
 # Batch: the per-variable array runs "2" (each task its own variable), then "3,4" and "5" (per variable) after it.
 const STEPS = parse.(Float64, split(get(ENV, "WMF_STEPS", "2,3,4,5,7,9"), ","))   # 9.5 (checks) only when asked
@@ -234,4 +236,30 @@ const RN_TERM_LIST = String.(split(get(ENV, "WMF_RN_TERMS", "Rn1,Rn2,Rn3"), ",")
 if 11 in STEPS
     rn_files = Dict(b.name => window_Rn(win, data_folder, mean_root; band = b, terms = RN_TERM_LIST, grid_file,
                                         nmode = NMODE, windows = WINDOWS) for b in MODAL_BANDS)
+end
+
+# ============================================================================
+# (12) mask of the An / Rn terms and their masked area integrals (mask_terms.jl)
+# ============================================================================
+# dropped: the outer edge (NaN already), the WMF_SPONGE-point sponge on the 4 open boundaries (55), the shelf h < WMF_HMIN
+# (200 m, where 1/c^k blows up An3 - An5, Rn3). -> mean_root/mask/mask_h200_sp55.nc (mask, edge, sponge, shelf, h, dA) and
+# mean_root/mask/AnRn_area_h200_sp55.nc (<term>_<band>_int [W], _mean [W m-2]; mode_m, mode_n, window). Needs steps 10, 11.
+const SPONGE_PTS = parse(Int, get(ENV, "WMF_SPONGE", "55"))
+const HMIN_MASK  = parse(Float64, get(ENV, "WMF_HMIN", "200"))
+if 12 in STEPS
+    mask_files = window_mask_terms(win, mean_root; grid_file, sponge = SPONGE_PTS, hmin = HMIN_MASK, nmode = NMODE,
+                                   bands = [b.name for b in MODAL_BANDS], windows = WINDOWS)
+end
+
+# ============================================================================
+# (13) time mean of the An / Rn terms (time_mean_terms.jl)
+# ============================================================================
+# mean over WMF_TMEAN_WINDOWS (default 2:nwin-1 = windows 2-9; 1 and 10 dropped, filter edges of the 30-day span):
+# mean maps -> mean_root/tmean/<term>_<band>_tmean_win02-09.nc (xi_rho, eta_rho, mode_m, mode_n), not masked, and
+# the time mean ± std of step 12's masked area means -> mean_root/tmean/AnRn_area_tmean_win02-09_h200_sp55.nc.
+# Needs steps 10, 11 (and 12 for the area means).
+const TMEAN_WINDOWS = haskey(ENV, "WMF_TMEAN_WINDOWS") ? vec(collect(eval(Meta.parse(ENV["WMF_TMEAN_WINDOWS"])))) : collect(2:win.nwin-1)
+if 13 in STEPS
+    tmean_files = time_mean_terms(win, mean_root; windows = TMEAN_WINDOWS, nmode = NMODE, bands = [b.name for b in MODAL_BANDS],
+                                  mask_tag = mask_tag(SPONGE_PTS, HMIN_MASK))
 end

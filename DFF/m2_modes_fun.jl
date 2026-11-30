@@ -43,7 +43,7 @@ include(P.func * "harm_fit.jl")                           # TIDE_FREQ
 const SOURCES = Dict(
     "ROMS_HYCOMparent"  => (kind = :roms, data = P.base * "design_1113_hycom_2700/after_joint/", label = "ROMS 2700 m (HYCOM parent)"),
     "ROMS_GLORYSparent" => (kind = :roms, data = P.base * "design_1116_cmems_2700/after_joint/", label = "ROMS 2700 m (GLORYS parent)"),
-    "ROMS_HYCOMdetide"  => (kind = :roms, data = P.base * "design_1124_hycom_detide_2700/after_joint/", label = "ROMS 2700 m (HYCOM detided + tide)"),
+    "ROMS_HYCOMdetide"  => (kind = :roms, data = P.base * "design_1124_hycom_detide_2700/after_joint/", label = "ROMS 2700 m (HYCOM detide)"),
     "HYCOM"    => (kind = :hycom, data = P.pdata * "HYCOM_DATA_NC_2700m_1104/", prefix = "hycom_", label = "HYCOM"),
     "NCOM2700" => (kind = :ncom,  data = P.pdata * "NCOM_DATA_NC_2700/", prefix = "", label = "NCOM"),
     "GLORYS"   => (kind = :cmems, data = P.base * "CMEMS_DATA/", label = "GLORYS (CMEMS GLO12)"),
