@@ -14,8 +14,8 @@ include("/home/hsinyi/Documents/Julia/function/plotting_fun.jl")
 mooring_loc = "/home/hsinyi/roms_data/grid/roms_grd_900m_mor_edata.nc"   # HPC output dir — contains avg/dia/his/rst files mixed together
 # 3rd model in the comparison: "hycom" (GOFS 3.5, the parent of ROMS (1); replaces NCOM 900m) or "ncom900"
 third_model = "hycom"
-figure_path = third_model == "hycom" ? "/home/hsinyi/figure/20261027_meanflow_comp/1119_update" :
-                                       "/home/hsinyi/figure/20261027_meanflow_comp/1119_update_ncom900"
+figure_path = third_model == "hycom" ? "/home/hsinyi/figure/20261027_meanflow_comp/1129_detide" :     # 1119_update: before the detided run
+                                       "/home/hsinyi/figure/20261027_meanflow_comp/1129_detide_ncom900"
 
 # one entry per data source; `path` is a template where <moor> is replaced by the
 # mooring name (french, M1..M4, CPIES1..9), see src_file below
@@ -31,6 +31,7 @@ Source(key, label, path) = Source(key, label, path, "", "")
 # both ROMS runs are on the new design 2700m grid (1104, hmin 10 m), same S-coordinate (theta_s 6, theta_b 3, hc 250)
 #   design_1113_hycom_2700: HYCOM ini/bry, 2022-08-22 to 11-29
 #   design_1116_cmems_2700: CMEMS (GLORYS) ini/bry, 2022-08-01 (tide spin-up) to 11-29
+#   design_1124_hycom_detide_2700: HYCOM ini + detided bry, own TPXO10 tides, 2022-08-02 (tide spin-up) to 11-29
 roms_grd_1104   = "/home/hsinyi/roms_data/new_design_fix/roms_grd_2700m_1104.nc"
 roms_edata_1104 = "/home/hsinyi/roms_data/new_design_fix/roms_grd_2700m_1104_edata.nc"
 
@@ -42,6 +43,9 @@ sources = [
     Source("hycom",      "HYCOM GOFS 3.5 1/25°",     "/home/hsinyi/roms_data/HYCOM_mooring_NC/HYCOM_<moor>.nc") :
     Source("ncom900",    "NCOM 900m",                "/home/hsinyi/roms_data/NCOM_mooring/NCOM_<moor>.nc"),
     Source("roms_glorys", "ROMS 2700m (GLORYS parent)", "/home/hsinyi/roms_data/mooring_ext_model/design_1116_cmems_2700/<moor>.nc",
+           roms_grd_1104, roms_edata_1104),
+    Source("roms_hycom_tide", "ROMS 2700m (HYCOM detided + own tide)",
+           "/home/hsinyi/roms_data/mooring_ext_model/design_1124_hycom_detide_2700/<moor>.nc",
            roms_grd_1104, roms_edata_1104),
     Source("glorys",      "GLORYS 1/12°",              "/home/hsinyi/roms_data/GLOBAL_mooring/GLOBAL_<moor>.nc"),
     Source("french",     "French mooring",           "/home/hsinyi/data_notm/French_mooring"),   # folder: adcp_newalgo_raw_corr_angle.nc, ctd_corrected_raw.nc; only at "french"
@@ -401,6 +405,7 @@ src_style = Dict(
     "hycom"      => (color = "#eb6834", short = "HYCOM"),       # takes NCOM 900m's place (third_model)
     "ncom2700"   => (color = "#c9a400", short = "NCOM 2700m"),
     "roms_glorys" => (color = "#8e44ad", short = "ROMS 2700m G"),
+    "roms_hycom_tide" => (color = "#17a2b8", short = "ROMS 2700m HT"),
     "glorys"      => (color = "#2e9d5b", short = "GLORYS"),
     "french"     => (color = :black,    short = "Mooring"),
 )

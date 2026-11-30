@@ -25,18 +25,20 @@ include("/home/hsinyi/Documents/Julia/function/fig_setup.jl")      # figkw, figs
 
 datadir     = "/home/hsinyi/roms_data/halfmonth"
 grid_file   = "/home/hsinyi/roms_data/new_design_fix/roms_grd_2700m_1104.nc"   # the common grid
-figure_path = "/home/hsinyi/figure/20261120_model_comp_quant"
+figure_path = "/home/hsinyi/figure/20261129_model_comp_quant"   # 20261120: before the detided run was added
 
 # key (folder / file prefix) => legend label
 models = [
     "design_1113_hycom_2700" => "ROMS 2700m (HYCOM parent)",
     "design_1116_cmems_2700" => "ROMS 2700m (GLORYS parent)",
+    "design_1124_hycom_detide_2700" => "ROMS 2700m (HYCOM detided + own tide)",
     # "amazon_900m_dbry_0927"  => "ROMS 900m (dbry_0927)",   # left out: its domain is too small for the comparison
     "HYCOM"                  => "HYCOM GOFS 3.5 1/25°",
     "NCOM"                   => "NCOM 2700m",
     "CMEMS"                  => "GLORYS 1/12°",
 ]
 short_of = Dict("design_1113_hycom_2700" => "ROMS H", "design_1116_cmems_2700" => "ROMS G",
+                "design_1124_hycom_detide_2700" => "ROMS HT",
                 "HYCOM" => "HYCOM", "NCOM" => "NCOM", "CMEMS" => "GLORYS")
 refs = ["HYCOM", "CMEMS"]            # reference models for the similarity: HYCOM and GLORYS (CMEMS)
 
@@ -196,11 +198,12 @@ function plot_maps(v; quiver = false)
     spread[C] = [std([F[k][n] for (k, _) in models]) for n in findall(C)]
     panels = vcat([(F[k], l, info.cmap, info.crange) for (k, l) in models],
                   [(spread, "spread between the models (std)", :amp, info.spread)])
-    fig = Figure(; figkw(18, 15)..., figure_padding = (4, 8, 4, 4))
+    nrow = cld(length(panels), 3)                       # 3 columns; 7.5 cm per row (5 models + spread = 2 rows)
+    fig = Figure(; figkw(18, 7.5 * nrow)..., figure_padding = (4, 8, 4, 4))
     for (n, (A, title, cmap, crange)) in enumerate(panels)
         r, c = fldmod1(n, 3)
         ax = topdown_axis(fig[r, c]; title = title, titlesize = 9, titlegap = 2,
-                          xlabel = r == 2 ? "Longitude" : "", ylabel = c == 1 ? "Latitude" : "")
+                          xlabel = r == nrow ? "Longitude" : "", ylabel = c == 1 ? "Latitude" : "")
         h = plot_curvilinear!(ax, tgt.lon, tgt.lat, A; colormap = cmap, colorrange = crange, nan_color = :gray80)
         if quiver && n <= length(models)
             k = models[n][1]
@@ -768,11 +771,12 @@ function plot_transect(v)
     spread = std(cat((F[k] for k in cmp_keys)...; dims = 3); dims = 3, corrected = true)[:, :, 1]
     panels = vcat([(F[k], short_of[k] * " — " * l, info.cmap, info.crange) for (k, l) in models],
                   [(spread, "spread between the models (std)", :amp, info.spread)])
-    fig = Figure(; figkw(18, 14)..., figure_padding = (4, 8, 4, 4))
+    nrow = cld(length(panels), 2)                       # 2 columns; 14/3 cm per row (5 models + spread = 3 rows)
+    fig = Figure(; figkw(18, 14 / 3 * nrow)..., figure_padding = (4, 8, 4, 4))
     for (n, (A, title, cmap, crange)) in enumerate(panels)
         r, c = fldmod1(n, 2)
         ax = Axis(fig[r, c]; title = title, titlesize = 8, titlegap = 2, xticklabelsize = 7, yticklabelsize = 7,
-                  xlabel = r == 3 ? "distance from M1 along the transect (km)" : "", ylabel = c == 1 ? "z (m)" : "",
+                  xlabel = r == nrow ? "distance from M1 along the transect (km)" : "", ylabel = c == 1 ? "z (m)" : "",
                   xlabelsize = 8, ylabelsize = 8, limits = (extrema(t0.dist), (-1000, 0)))
         h = heatmap!(ax, t0.dist, t0.z, A'; colormap = cmap, colorrange = crange, nan_color = :gray80)
         n <= length(models) && contour!(ax, t0.dist, t0.z, A'; levels = info.levels, color = :black, linewidth = 0.5)
