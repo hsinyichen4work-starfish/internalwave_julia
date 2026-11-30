@@ -201,6 +201,8 @@ println("overlap: ", length(common_times), " records, ", first(common_times), " 
             sp = plot_curvilinear!(ax, lon_rho, lat_rho, landmask(field); colormap = cm, colorrange = cr,
                                    nan_color = :lightgray)   # gray = land or below the seafloor
             contour!(ax, lon_rho, lat_rho, h; levels = bathy_levels, color = RGBf(0.3, 0.3, 0.3), linewidth = 1)
+            # dotted sponge edge of the run shown (difference panel: run 2); runs with sponge_wrt only
+            sponge_edge!(ax, i == 2 ? datadir1 : datadir2, lon_rho, lat_rho; mask = mask_rho)
             Colorbar(fig[1, 2i], sp, label = units)
         end
         figsave(outname, fig)

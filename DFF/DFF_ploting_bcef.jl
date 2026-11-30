@@ -99,6 +99,7 @@ lon_s, lat_s, h_s = sub(lon_rho), sub(lat_rho), sub(h)
 function flux_panel!(pos, title, data, cmap, crange; ylabel = "", arrows = nothing, ascale = 0.0,
                      isobaths = [h_deep], lims = nothing, ref = nothing)
     ax = topdown_axis(pos; title = title, ylabel = ylabel, backgroundcolor = :gray80)
+    sponge_edge!(ax, run_dir, lon_rho, lat_rho)   # dotted sponge edge (runs with sponge_wrt only)
     hm = plot_curvilinear!(ax, lon_s, lat_s, sub(masked(data)); colormap = cmap, colorrange = crange)
     contour!(ax, lon_s, lat_s, h_s; levels = isobaths, color = :gray85, linewidth = 1, labels = length(isobaths) > 1,
              labelsize = 9, labelcolor = :gray85)

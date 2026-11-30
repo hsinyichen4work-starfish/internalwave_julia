@@ -136,6 +136,7 @@ if 2 in bin_steps   # check map
     fmax = round(quantile(filter(isfinite, masked(Fmag)), 0.995); sigdigits = 2)
     fig = Figure(size = (520, 640))
     ax = topdown_axis(fig[1, 1]; title = "|F $sec|  ($band, $mtag, full record)", backgroundcolor = :gray80)
+    sponge_edge!(ax, run_dir, lon180, lat)   # dotted sponge edge (runs with sponge_wrt only)
     hm = plot_curvilinear!(ax, lon180, lat, masked(Fmag); colormap = :plasma, colorrange = (0, fmax))
     contour!(ax, lon180, lat, h; levels = [h_mask], color = :gray30, linewidth = 0.8)
     skip = max(1, round(Int, 36 / dx_km))                     # one arrow every ~36 km, as the DFF plots
@@ -213,6 +214,7 @@ strip_note = "strip: ξ = $(ix_west)–$(ix_east) (green on the maps), one mean 
 function strip_map!(fig, row, data, title; colormap, colorrange, last_row = false, cbticks = Makie.automatic)
     ax = topdown_axis(fig[row, 1]; title = title, xlabel = last_row ? "Longitude" : "", backgroundcolor = :gray80,
                       width = map_w, height = map_h, aspect = nothing)
+    sponge_edge!(ax, run_dir, lon180, lat)   # dotted sponge edge (runs with sponge_wrt only)
     hm = plot_curvilinear!(ax, lon180, lat, masked(data); colormap = colormap, colorrange = colorrange)
     contour!(ax, lon180, lat, h; levels = [1000, 2000, 3000], color = :gray40, linewidth = 0.6)
     for (ix, col) in ((ix_west, :green), (ix_line, :black), (ix_east, :green))

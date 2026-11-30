@@ -73,6 +73,7 @@ function map_axis(pos; title = "", show_x = true, show_y = true)
     ylims!(ax, lat_lim...)
     ax.xlabelvisible = show_x
     ax.ylabelvisible = show_y
+    sponge_edge!(ax, datadir, lon_rho, lat_rho; mask = mask_rho)   # dotted sponge edge (runs with sponge_wrt only)
     return ax
 end
 

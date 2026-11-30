@@ -101,7 +101,12 @@ const DX_KM    = 1.0                                   # transect spacing (same 
 const PIECE_KM = 20.0                                  # transect piece with its own read box
 const TR_ENDS  = ("M1", "CPIES7")
 inwin(t) = T0 <= t < T1
-for s in SRC_RUN; any(==(s), first.(SOURCES)) || error("MX_SRC: $s not one of $(first.(SOURCES))"); end
+for s in SRC_RUN                                       # a new ROMS run on the 2700 m 1104 grid: just its folder name
+    any(==(s), first.(SOURCES)) && continue
+    isdir(B * s * "/after_joint/") || error("MX_SRC: $s not one of $(first.(SOURCES)), and no $(B)$s/after_joint/")
+    push!(SOURCES, s => (kind = :roms, data = B * s * "/after_joint/", station = B * s * "/mooring_merged/",
+                         grid = G27 * "roms_grd_2700m_1104.nc", mor = G27 * "roms_grd_2700m_1104_mor_edata.nc"))
+end
 
 moor_name, moor_lon, moor_lat = read_moorings(P.locs)
 const TR = transect_points(moor_name, moor_lon, moor_lat, TR_ENDS...; dx_km = DX_KM)

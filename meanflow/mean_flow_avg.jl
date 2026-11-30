@@ -214,6 +214,7 @@ function mean_map(F, field, view; title, label, colormap, colorrange, uv = (ue, 
                           xlabelpadding = 1, ylabelpadding = 1)
         hm = plot_curvilinear!(ax, lon, lat, F[:, :, b]; colormap, colorrange, nan_color = :gray80,
                                lowclip = something(lowclip, Makie.Automatic()))
+        sponge_edge!(ax, data_folder, lon, lat; mask = mask_rho)   # dotted sponge edge (runs with sponge_wrt only)
         contour!(ax, lon, lat, h; levels = [200], color = :gray40, linewidth = 0.6)
         uv === nothing || quiver_curvilinear!(ax, lon, lat, uv[1][:, :, b], uv[2][:, :, b]; skip,
                                               lengthscale = scale, color = uv_color, shaftwidth = 1.2,

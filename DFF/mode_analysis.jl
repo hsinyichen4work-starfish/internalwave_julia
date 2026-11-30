@@ -102,6 +102,7 @@ println("  deep average: $(count(deep_avg)) columns with h >= $(Int(h_avg)) m, m
 
 let fig = Figure(size = (700, 750))
     ax = topdown_axis(fig[1, 1]; title = "$dff_run: mode-analysis locations")
+    sponge_edge!(ax, run_dir, lon_rho, lat_rho)   # dotted sponge edge (runs with sponge_wrt only)
     hm = plot_curvilinear!(ax, lon_rho, lat_rho, h; colormap = Reverse(:deep), colorrange = (0, 5000))
     contour!(ax, lon_rho, lat_rho, h; levels = [200, 1000, 2000, 3000], color = :gray40, linewidth = 0.6)
     contour!(ax, lon_rho, lat_rho, Float64.(deep_avg); levels = [0.5], color = :black, linewidth = 1.5)
@@ -123,6 +124,7 @@ let fig = Figure(size = (1500, 520))
     on_line = [p.i == ix_line || abs(p.i - ix_line) <= 1 for p in points]   # the moorings sit on xi = ix_line - 1
     # map
     ax1 = topdown_axis(fig[1, 1]; title = "locations")
+    sponge_edge!(ax1, run_dir, lon_rho, lat_rho)   # dotted sponge edge (runs with sponge_wrt only)
     hm = plot_curvilinear!(ax1, lon_rho, lat_rho, h; colormap = Reverse(:deep), colorrange = (0, 5000))
     contour!(ax1, lon_rho, lat_rho, Float64.(deep_avg); levels = [0.5], color = :black, linewidth = 1)
     lines!(ax1, lon_rho[ix_line, :], lat_rho[ix_line, :]; color = :red, linewidth = 1.5)
@@ -482,6 +484,7 @@ let fig = Figure(size = (1500, 820))
         ax = topdown_axis(fig[1, n]; title = "mode $n: $(round(100 * sum(pvar_mode[:, :, n][show_mask]) / sum(pvar_total[show_mask]), digits = 1)) % of ∫p'² dz over the area",
                           ylabel = n == 1 ? "Latitude" : "", backgroundcolor = :gray80, aspect = nothing,
                           width = map_w, height = map_w * -(reverse(lims[2])...) / -(reverse(lims[1])...))   # fixed size at the data aspect
+        sponge_edge!(ax, run_dir, lon_rho, lat_rho)   # dotted sponge edge (runs with sponge_wrt only)
         hm = plot_curvilinear!(ax, lon_rho, lat_rho, share[n]; colormap = :viridis, colorrange = crange(share[n]), nan_color = :gray80)
         for (lev, ls) in zip(share_isobaths, [:dot, :dash, :solid])
             contour!(ax, lon_rho, lat_rho, h; levels = [lev], color = :white, linewidth = 0.9, linestyle = ls)

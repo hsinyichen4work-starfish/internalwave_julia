@@ -8,6 +8,7 @@ Machine:  TC_HOST = expanse | aurelia   (default: expanse if /expanse/lustre exi
 Sources:  TC_SRC  = comma separated names from SOURCES below (default per machine: the data that lives there)
   ROMS_HYCOMparent   ROMS 2700 m new design, HYCOM boundaries (with tides)   design_1113_hycom_2700   expanse
   ROMS_GLORYSparent  ROMS 2700 m new design, CMEMS boundaries + TPXO10 tides  design_1116_cmems_2700   expanse
+  ROMS_HYCOMdetide   ROMS 2700 m new design, de-tided HYCOM boundaries + own tides  design_1124_hycom_detide_2700  expanse
   HYCOM              HYCOM_DATA_NC_2700m_1104, 3-hourly ssh                                         aurelia
   NCOM2700           NCOM_DATA_NC_2700, hourly ssh                                                   aurelia
 GLORYS / CMEMS GLO12 is not in the list: its zos is de-tided, and the ocean_tide of the merged-sl product is
@@ -49,15 +50,22 @@ const SOURCES = Dict(
                             label = "ROMS 2700 m (HYCOM parent)"),
     "ROMS_GLORYSparent" => (kind = :roms, data = P.base * "design_1116_cmems_2700/after_joint/", grid = P.grid,
                             label = "ROMS 2700 m (GLORYS parent)"),
+    "ROMS_HYCOMdetide"  => (kind = :roms, data = P.base * "design_1124_hycom_detide_2700/after_joint/", grid = P.grid,
+                            label = "ROMS 2700 m (HYCOM detided + tide)"),
     "HYCOM"             => (kind = :hycom, data = P.pdata * "HYCOM_DATA_NC_2700m_1104/", prefix = "hycom_", gkind = "grd",
                             label = "HYCOM"),
     "NCOM2700"          => (kind = :ncom, data = P.pdata * "NCOM_DATA_NC_2700/", prefix = "", gkind = "lthick",
                             label = "NCOM"),
 )
-const SRC_ORDER = ["ROMS_HYCOMparent", "ROMS_GLORYSparent", "HYCOM", "NCOM2700"]   # order in tables / figures
+const SRC_ORDER = ["ROMS_HYCOMparent", "ROMS_HYCOMdetide", "ROMS_GLORYSparent", "HYCOM", "NCOM2700"]   # order in tables / figures
 
 const SRC_RUN = split(get(ENV, "TC_SRC", P.default), ",")
-for s in SRC_RUN; haskey(SOURCES, s) || error("TC_SRC: $s not one of $(join(SRC_ORDER, ", "))"); end
+for s in vcat(SRC_RUN, haskey(ENV, "TC_PLOT_SRC") ? split(ENV["TC_PLOT_SRC"], ",") : String[])
+    haskey(SOURCES, s) && continue                     # a new ROMS run on the 2700 m grid: just its folder name
+    isdir(P.base * s * "/after_joint/") || HOST == "aurelia" ||
+        error("TC_SRC: $s not one of $(join(SRC_ORDER, ", ")), and no $(P.base)$s/after_joint/")
+    SOURCES[s] = (kind = :roms, data = P.base * s * "/after_joint/", grid = P.grid, label = "ROMS 2700 m ($s)")
+end
 const T0     = DateTime(get(ENV, "TC_T0", "2022-08-25T00:00:00"))
 const T1     = DateTime(get(ENV, "TC_T1", "2022-11-30T00:00:00"))
 const STRIDE = parse(Int, get(ENV, "TC_STRIDE", "1"))

@@ -172,6 +172,7 @@ end
             # (left, right, bottom, top) keeps the "Longitude" label from being cut off
             fig = Figure(; figkw(18, 15.3)..., figure_padding = (11, 11, 29, 11))
             ax = topdown_axis3(fig[1, 1]; title = "SSH gradient magnitude |∇ζ|, $(str1[t])")
+            sponge_edge!(ax, datadir, lon_rho, lat_rho; mask = mask_rho)   # dotted sponge edge (runs with sponge_wrt only)
             # Axis3 puts the y ticks/label on whichever side faces the camera;
             # at exactly -pi/2 that lands on the right, and this tiny nudge
             # (far too small to see) tips it over to the left instead

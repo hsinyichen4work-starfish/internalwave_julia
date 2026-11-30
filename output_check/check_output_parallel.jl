@@ -42,7 +42,13 @@ println("running with $(nprocs() - 1) worker processes")
         # TPXO10 tides, rivers, 2022-08-01 -> 11-30
         "cmems_2700_1116" => (grid = proj * "new_design_cmems/grid/roms_grd_2700m_1104.nc",
                               moor = proj * "new_design_fix/roms_grd_2700m_1104_mor_edata.nc",
-                              fold = "design_1116_cmems_2700", skip = 31))[run_name]
+                              fold = "design_1116_cmems_2700", skip = 31))
+    # any other run on the 1104 grid: CHECK_RUN = its folder name, e.g. design_1124_hycom_detide_2700
+    run_cfg = haskey(run_cfg, run_name) ? run_cfg[run_name] :
+              isdir(proj * run_name * "/after_joint") ? (grid = proj * "new_design_fix/roms_grd_2700m_1104.nc",
+                                                         moor = proj * "new_design_fix/roms_grd_2700m_1104_mor_edata.nc",
+                                                         fold = run_name, skip = 31) :
+              error("CHECK_RUN = $run_name: not a known run and no $(proj)$(run_name)/after_joint")
 
     grid_fname = run_cfg.grid   # the grid_file listed in the .nc's global attributes
     mooring_file = run_cfg.moor   # french, M1..M4, CPIES1..9
@@ -78,6 +84,7 @@ println("running with $(nprocs() - 1) worker processes")
         ax.azimuth = -pi / 2 - 1e-4
         xlims!(ax, lon_lim...)
         ylims!(ax, lat_lim...)
+        sponge_edge!(ax, datadir, lon_rho, lat_rho; mask = mask_rho)   # dotted sponge edge (runs with sponge_wrt only)
         return ax
     end
 

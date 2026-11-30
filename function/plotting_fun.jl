@@ -1,4 +1,4 @@
-using CairoMakie, Dates, Printf
+using CairoMakie, Dates, Printf, NCDatasets
 
 # Your ROMS grid is curvilinear (lon_rho/lat_rho are full 2D fields, not
 # separable 1D axes) — that's exactly why the old code used PyPlot's
@@ -146,3 +146,70 @@ end
 # Tick formats for lon in 0..360 west of Greenwich and lat: Axis(...; xtickformat = lonfmt, ytickformat = latfmt)
 lonfmt(vs) = [@sprintf("%.0f°W", 360 - v) for v in vs]
 latfmt(vs) = [v < 0 ? @sprintf("%.0f°S", -v) : (v == 0 ? "0°" : @sprintf("%.0f°N", v)) for v in vs]
+
+# ---- Sponge layer outline --------------------------------------------------
+# Runs compiled with SPONGE_WRITE (ucla-roms src, 2026-11-24) write `sponge_wrt`
+# (the viscosity the sponge adds, v_sponge * ramp; > 0 inside the sponge) into the
+# random output roms_rnd.*.nc. load_sponge finds it for a run; sponge_edge! draws
+# the inner edge of the sponge as a dotted line. Runs without such a file (all runs
+# before design_1124_hycom_detide_2700) give `nothing` and nothing is drawn, so the
+# call can sit in every map script.
+const _SPONGE_CACHE = Dict{String, Any}()
+
+"""
+    load_sponge(run_dir) -> Matrix{Float64} (xi_rho, eta_rho) or nothing
+
+`sponge_wrt` of the run in `run_dir` (the ROMS output folder, or its after_joint/), read from the first
+joined `roms_rnd.<date>.nc` in `run_dir/after_joint` (or `run_dir` itself) that has
+it. Cached per run, so calling it for every frame of a movie is free.
+"""
+function load_sponge(run_dir::AbstractString)
+    # accept the run folder or its after_joint/ (with or without a trailing /)
+    run_dir = rstrip(run_dir, '/')
+    basename(run_dir) == "after_joint" && (run_dir = dirname(run_dir))
+    get!(_SPONGE_CACHE, run_dir) do
+        for d in (joinpath(run_dir, "after_joint"), run_dir)
+            isdir(d) || continue
+            # joined files only: roms_rnd.<date>.nc (tiles are roms_rnd.<date>.<rank>.nc)
+            for f in sort(filter(f -> occursin(r"^roms_rnd\.\d+\.nc$", f), readdir(d)))
+                sp = NCDataset(joinpath(d, f)) do ds
+                    haskey(ds, "sponge_wrt") ? Float64.(coalesce.(ds["sponge_wrt"][:, :, 1], 0.0)) : nothing
+                end
+                sp === nothing || return sp
+            end
+        end
+        return nothing
+    end
+end
+load_sponge(::Nothing) = nothing
+
+"""
+    sponge_edge!(ax, run_dir, lon, lat; mask = nothing, color = :red, linestyle = :dot, linewidth = 1.2)
+
+Dotted line along the inner edge of the sponge layer of the run in `run_dir`, on a map
+axis (topdown_axis or topdown_axis3). Does nothing if the run has no `sponge_wrt`.
+
+`lon`, `lat`: the rho-point coordinates of the model grid as the script has them
+(any lon convention). Pass the FULL grid even when the panel shows a sub-region:
+the line does not change the axis limits, the axis clips it. Grids trimmed at the
+far end (`lon_rho[1:nx, 1:ny]`, as the DFF scripts do) work too.
+`mask`: mask_rho (same shape as `lon`) to leave the line off land.
+"""
+function sponge_edge!(ax, run_dir, lon, lat; mask = nothing, color = :red, linestyle = :dot,
+                      linewidth = 1.2, kwargs...)
+    sp = load_sponge(run_dir)
+    sp === nothing && return nothing
+    nx, ny = size(lon)
+    if nx > size(sp, 1) || ny > size(sp, 2)
+        @warn "sponge_edge!: grid $(size(lon)) is larger than sponge_wrt $(size(sp)) of $run_dir - not drawn"
+        return nothing
+    end
+    s = sp[1:nx, 1:ny]
+    any(>(0), s) || return nothing
+    level = 0.5 * minimum(s[s .> 0])        # between the innermost sponge point and the interior
+    mask === nothing || (s = ifelse.(mask .== 0, NaN, s))
+    p = contour!(ax, lon, lat, s; levels = [level], color = color, linestyle = linestyle,
+                 linewidth = linewidth, xautolimits = false, yautolimits = false, kwargs...)
+    translate!(p, 0, 0, 1)                  # above plot_curvilinear!'s flat surface (z = 0)
+    return p
+end

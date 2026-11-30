@@ -175,6 +175,7 @@ println("running with $(nprocs() - 1) worker processes")
                       ("|F|", Fmag ./ 1e3, :viridis, (0, flux_lim))]
             for (n, (title, data, colormap, colorrange)) in enumerate(fields)
                 ax = topdown_axis(fig[1, 2n-1]; title = title, panel_kw(n)...)   # 2D axis: latitude label on the left
+                sponge_edge!(ax, datadir, lon_rho, lat_rho; mask = mask_rho)   # dotted sponge edge (runs with sponge_wrt only)
                 hm = plot_curvilinear!(ax, sub(lon_rho), sub(lat_rho), sub(data); colormap = colormap, colorrange = colorrange)
                 add_bathy!(ax, sub(lon_rho), sub(lat_rho), sub(h))
                 add_mooring!(ax)
@@ -271,6 +272,7 @@ for b in sort(collect(keys(band_info)))
                    ("|mean F|", F_mag_mean[b], :viridis, (0, mean_lim))]
     for (n, (title, data, colormap, colorrange)) in enumerate(fields_mean)
         ax = topdown_axis(fig_mean[1, 2n-1]; title = title, panel_kw(n)...)
+        sponge_edge!(ax, datadir, lon_rho, lat_rho; mask = mask_rho)   # dotted sponge edge (runs with sponge_wrt only)
         hm = plot_curvilinear!(ax, lon_rho, lat_rho, data; colormap = colormap, colorrange = colorrange)
         add_bathy!(ax, lon_rho, lat_rho, h)
         add_mooring!(ax)
@@ -291,6 +293,7 @@ for b in sort(collect(keys(band_info)))
     ax = topdown_axis(fig_mag[1, 1]; title = "|mean F|, $b ($(band_info[b]))\n" *
                        "$(Dates.format(mean_start, "yyyy-mm-dd HH:MM")) -> $(Dates.format(mean_end, "yyyy-mm-dd HH:MM"))  ($nmean hourly records)")
     hm = plot_curvilinear!(ax, lon_rho, lat_rho, F_mag_mean[b]; colormap = Reverse(:Spectral), colorrange = (0, mean_lim))
+    sponge_edge!(ax, datadir, lon_rho, lat_rho; mask = mask_rho)   # dotted sponge edge (runs with sponge_wrt only)
     add_bathy!(ax, lon_rho, lat_rho, h)
     add_mooring!(ax)
     Colorbar(fig_mag[1, 2], hm, label = "kW m⁻¹")

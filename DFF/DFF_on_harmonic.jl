@@ -161,6 +161,7 @@ for c in String.(split(get(ENV, "TEST_CONS", "M2"), r"[,:; ]+"; keepempty = fals
         r, cc = fldmod1(col, ncol)
         ax = topdown_axis(fig[r, cc]; title = "$s ($rng)", ylabel = cc == 1 ? "Latitude" : "",
                           xlabel = r == nrow ? "Longitude" : "", backgroundcolor = :gray80)
+        sponge_edge!(ax, run_dir, lon180, lat)   # dotted sponge edge (runs with sponge_wrt only)
         hm = plot_curvilinear!(ax, lon_s, lat_s, sb(ifelse.(show, hypot.(fx, fy), NaN)); colormap = :plasma, colorrange = (0, fmax))
         quiver_curvilinear!(ax, lon180, lat, ifelse.(show, fe, NaN), ifelse.(show, fn, NaN); skip = 13, lengthscale = 0.8 / fmax,
                             color = (:white, 0.85), shaftwidth = 0.8, tipwidth = 4, tiplength = 4)

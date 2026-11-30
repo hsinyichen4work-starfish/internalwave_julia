@@ -34,5 +34,5 @@ echo "sources: $M2_SRC, workers $M2_NWORK" | tee -a $LOG
 if [ -z "$M2_PLOT_ONLY" ]; then
     julia --heap-size-hint=16G -t 8 DFF/m2_modes_models.jl 2>&1 | tee -a $LOG || exit 1
 fi
-M2P_SRC=${M2P_SRC:-ROMS_HYCOMparent:ROMS_GLORYSparent:HYCOM:NCOM2700:GLORYS}
+M2P_SRC=${M2P_SRC:-ROMS_HYCOMparent:ROMS_HYCOMdetide:ROMS_GLORYSparent:HYCOM:NCOM2700:GLORYS}
 M2P_SRC=${M2P_SRC//:/,} julia --heap-size-hint=12G -t 4 DFF/m2_modes_models_plot.jl 2>&1 | tee -a $LOG

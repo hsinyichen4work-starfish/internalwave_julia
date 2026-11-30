@@ -30,7 +30,7 @@ const DIRS = HOSTX == "expanse" ? ["/expanse/lustre/projects/uso102/hchen54/figu
 const OUTP = DIRS[1]
 include(FUNC * "grid_locate.jl"); include(FUNC * "fig_setup.jl"); include(FUNC * "plotting_fun.jl")
 
-const SRCS   = split(get(ENV, "M2P_SRC", "ROMS_HYCOMparent,ROMS_GLORYSparent,HYCOM,NCOM2700,GLORYS"), ",")
+const SRCS   = split(get(ENV, "M2P_SRC", "ROMS_HYCOMparent,ROMS_HYCOMdetide,ROMS_GLORYSparent,HYCOM,NCOM2700,GLORYS"), ",")
 const STRIDE = parse(Int, get(ENV, "M2P_STRIDE", "1"))     # which model files (_s<n>) and target thinning
 const SFX    = STRIDE > 1 ? "_s$STRIDE" : ""
 const CON    = get(ENV, "M2P_CON", "M2")
@@ -117,7 +117,7 @@ for (c, (rn, R)) in enumerate(regions[1:2])
     barplot!(ax, repeat(1:NM, NMODE), vec(v); stack = repeat(1:NMODE, inner = NM), color = repeat(mcol, inner = NM), strokewidth = 0)
     tot = vec(sum(v; dims = 2))
     text!(ax, 1:NM, tot; text = [@sprintf("%.2f", x) for x in tot], align = (:center, :bottom), fontsize = 8, offset = (0, 2))
-    ylims!(ax, 0, 1.15 * maximum(tot) + eps())
+    ylims!(ax, 0, 1.3 * maximum(tot) + eps())                 # room for the total above the tallest bar
     ax2 = Axis(fig[2, c]; title = "$CON flux, $rn", ylabel = "area mean |F| [W/m]", xticks = (1:NM, labs), xticklabelsize = 7, xticklabelrotation = π / 6, titlesize = 10)
     w = [stat[(rn, d.src, q)].Fm for d in D, q in 1:NMODE]
     barplot!(ax2, repeat(1:NM, NMODE), vec(w); dodge = repeat(1:NMODE, inner = NM), color = repeat(mcol, inner = NM), strokewidth = 0)
@@ -129,7 +129,8 @@ figsave(OUTP * "m2_modes_energy$(SFX).png", fig); println("wrote ", OUTP * "m2_m
 ## --- maps
 mg = map_grid(tg.lon, tg.lat; dll = 0.03 * STRIDE)
 lonv, latv, rg = mg.lonv, mg.latv, mg.rg; hmap = rg(tg.h)
-mapax = (; aspect = DataAspect(), xtickformat = lonfmt, ytickformat = latfmt, xticks = 308:8:324, yticks = -4:4:12, xticklabelsize = 7, yticklabelsize = 7)
+maprat = (last(latv) - first(latv)) / (last(lonv) - first(lonv))   # panel height / width (1 deg lon = 1 deg lat, as DataAspect)
+mapax = (; xtickformat = lonfmt, ytickformat = latfmt, xticks = 308:8:324, yticks = -4:4:12, xticklabelsize = 7, yticklabelsize = 7)
 function decor!(a)
     contour!(a, lonv, latv, hmap; levels = [200, 1000, 3000], color = RGBf(0.35, 0.35, 0.35), linewidth = 0.5)
     lines!(a, grid_edge(tg.lon, tg.lat)...; color = :gray30, linewidth = 0.5)
@@ -137,7 +138,7 @@ function decor!(a)
 end
 qs = 1:min(NMODE, 3)
 for (kind, fname) in ((:F, "m2_modes_flux_maps"), (:E, "m2_modes_E_maps"))
-    figm = Figure(; figkw(18, 4.4NM + 2.4)...)
+    figm = Figure(; figkw(18, 4.4NM + 2.4)..., figure_padding = (4, 8, 4, 4))   # height reset by resize_to_layout! below
     for (c, q) in enumerate(qs)
         X = [kind == :F ? hypot.(d.Fx[:, :, q], d.Fy[:, :, q]) : d.E[:, :, q] for d in D]
         top = quantile(filter(isfinite, reduce(vcat, [x[MC] for x in X])), 0.99)
@@ -162,5 +163,9 @@ for (kind, fname) in ((:F, "m2_modes_flux_maps"), (:E, "m2_modes_E_maps"))
     Label(figm[-1, 0:length(qs)], kind == :F ? "$CON energy flux per mode (colour |F|, arrows direction; one colour scale per mode)" :
                                      "$CON energy E = HKE + APE per mode (one colour scale per mode)"; fontsize = 9, tellwidth = false)
     colgap!(figm.layout, 4); rowgap!(figm.layout, 4)
+    pw = (18 - 1.4) / length(qs) * cm_to_pt - 4                 # panel width [pt]: page width less the label column
+    for c in 1:length(qs); colsize!(figm.layout, c, Fixed(pw)); end
+    for r in 1:NM; rowsize!(figm.layout, r, Fixed(pw * maprat)); end
+    resize_to_layout!(figm)                                     # figure height = panels + labels, no spare space
     figsave(OUTP * "$(fname)$(SFX).png", figm); println("wrote ", OUTP * "$(fname)$(SFX).png")
 end

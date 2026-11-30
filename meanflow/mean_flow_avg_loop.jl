@@ -132,7 +132,12 @@ const DEPTH_ONLY = get(ENV, "MF_DEPTH_ONLY", "0") == "1"   # only cut existing 3
 const OUT_DIR  = get(ENV, "MF_OUTDIR", P.out)          # means NetCDF
 const FIG_ROOT = get(ENV, "MF_FIGROOT", P.fig)         # figures in FIG_ROOT/<src>/mean_flow/...
 const CHECK_DIR = haskey(ENV, "MF_NOCHECK") ? nothing : P.check   # copy of every figure; nothing = no copies
-for s in SRC_RUN; any(==(s), first.(SOURCES)) || error("MF_SRC: $s not one of $(first.(SOURCES))"); end
+for s in SRC_RUN                                       # a new ROMS run on the 2700 m 1104 grid: just its folder name
+    any(==(s), first.(SOURCES)) && continue
+    isdir(BASE * s * "/after_joint/") || error("MF_SRC: $s not one of $(first.(SOURCES)), and no $(BASE)$s/after_joint/")
+    push!(SOURCES, s => (kind = :roms, data = BASE * s * "/after_joint/", grid = GRID_2700, moor = MOOR_2700, dt = 86400,
+                         what = "daily ROMS averages"))
+end
 for w in WINDOWS; w in ("monthly", "halfmonthly") || error("MF_WIN: $w not monthly / halfmonthly"); end
 
 ## --- averaging bins: every month and half-month in [T0, T1) + total (empty ones are dropped later)
@@ -332,6 +337,7 @@ function mean_map(F, uv, field, view, M; title, label, colormap, colorrange, uv_
         hm = plot_curvilinear!(ax, M.lon, M.lat, F[:, :, b]; colormap, colorrange, nan_color = :gray80,
                                lowclip = something(lowclip, Makie.Automatic()))
         contour!(ax, M.hlon, M.hlat, M.h; levels = [200], color = :gray40, linewidth = 0.6)
+        sponge_edge!(ax, M.run, M.lon, M.lat; mask = M.mask)   # dotted sponge edge (ROMS runs with sponge_wrt only)
         uv === nothing || quiver_curvilinear!(ax, M.lon, M.lat, uv[1][:, :, b], uv[2][:, :, b]; skip,
                                               xlim = view.lonlim, ylim = view.latlim,
                                               lengthscale = scale, color = uv_color, shaftwidth = 1.2,
@@ -379,7 +385,8 @@ map_M(name, window, src, st, ctx, bins, keep, nrec, tfirst, tlast) =
     (; name, window, bins, sel = [b for b in keep if bins[b].kind == Symbol(window) || bins[b].kind == :total],
      nrec, dt = src.dt, what = src.what, lon = st.lon, lat = st.lat, hlon = ctx.hsrc.lon, hlat = ctx.hsrc.lat,
      h = ctx.hsrc.h, edge = ctx.edge, moor = ctx.moor, parent = ctx.parent, dx = dx_km(st.lon, st.lat),
-     tfirst = tfirst[end], tlast = tlast[end])
+     tfirst = tfirst[end], tlast = tlast[end],
+     run = ctx.parent ? nothing : src.data, mask = ctx.parent ? nothing : st.mask_rho)   # ROMS: sponge_edge! source
 
 ## --- depth maps from the 3-D means
 # record times of a source (u records), for the bin counts when the averaging is skipped

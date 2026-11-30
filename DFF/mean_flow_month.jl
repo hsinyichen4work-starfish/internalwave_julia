@@ -251,6 +251,7 @@ if 2 in mf_steps
                 ax = topdown_axis(fig[1, p]; title = per_lab(p), backgroundcolor = :gray80, width = map_w, height = map_h,
                                   aspect = nothing, xlabel = "", ylabel = p == 1 ? "Latitude" : "",
                                   yticklabelsvisible = p == 1, xticks = WilkinsonTicks(3), yticks = WilkinsonTicks(4))
+                sponge_edge!(ax, run_dir, lon180, lat)   # dotted sponge edge (runs with sponge_wrt only)
                 hm = plot_curvilinear!(ax, lon180, lat, masked(F[p]); colormap = cmap, colorrange = crange)
                 contour!(ax, lon180, lat, h; levels = [1000, 2000, 3000], color = :gray40, linewidth = 0.5)
                 for (ix, col) in ((ix_west, :green), (ix_line, :black), (ix_east, :green))
@@ -495,6 +496,7 @@ if any(in(mf_steps), (3, 4, 6, 7))                                   # map / str
             ax = topdown_axis(fig[r, c]; title = r == 1 ? ptit(p) : "", backgroundcolor = :gray80, width = w3, height = h3p,
                               aspect = nothing, xlabel = r == length(rows) ? "Longitude" : "", ylabel = c == 1 ? "Latitude" : "",
                               yticklabelsvisible = c == 1, xticklabelsvisible = r == length(rows), xticks = WilkinsonTicks(3))
+            sponge_edge!(ax, run_dir, lon3, lat3)   # dotted sponge edge (runs with sponge_wrt only)
             hm = plot_curvilinear!(ax, lon3, lat3, mk3(Sp[p]); colormap = :speed, colorrange = (0, lim))
             contour!(ax, lon3, lat3, h3; levels = [1000, 2000, 3000], color = :gray45, linewidth = 0.5)
             Ue = U[p] .* cos.(ang3) .- V[p] .* sin.(ang3); Vn = U[p] .* sin.(ang3) .+ V[p] .* cos.(ang3)
@@ -552,6 +554,7 @@ if any(in(mf_steps), (3, 4, 6, 7))                                   # map / str
         c = cn4[:, :, n]
         ax = topdown_axis(fig[n, 1]; title = "c_$n, mode $n", backgroundcolor = :gray80, width = w4, height = h4, aspect = nothing,
                           xlabel = n == 2 ? "Longitude" : "")
+        sponge_edge!(ax, run_dir, lon3, lat3)   # dotted sponge edge (runs with sponge_wrt only)
         hm = plot_curvilinear!(ax, lon3, lat3, mk3(c); colormap = :haline, colorrange = extrema(filter(isfinite, mk3(c))))
         deco_map3!(ax)
         Colorbar(fig[n, 2], hm; height = h4, label = "c_$n [m s⁻¹]")
@@ -580,6 +583,7 @@ if any(in(mf_steps), (3, 4, 6, 7))                                   # map / str
         lim = round(quantile(filter(isfinite, mk3(R[(n, pa)])), 0.99); sigdigits = 2)
         ax = topdown_axis(fig[n, 1]; title = "|U_$n| / c_$n, mode $n, $(ptit(pa))", backgroundcolor = :gray80, width = w4, height = h4,
                           aspect = nothing, xlabel = n == 2 ? "Longitude" : "")
+        sponge_edge!(ax, run_dir, lon3, lat3)   # dotted sponge edge (runs with sponge_wrt only)
         hm = plot_curvilinear!(ax, lon3, lat3, mk3(R[(n, pa)]); colormap = :viridis, colorrange = (0, lim))
         u, v = rdu("m$n", "u", pa), rdu("m$n", "v", pa)
         quiver_curvilinear!(ax, lon3, lat3, mk3(u .* cos.(ang3) .- v .* sin.(ang3)), mk3(u .* sin.(ang3) .+ v .* cos.(ang3));
@@ -616,6 +620,7 @@ if any(in(mf_steps), (3, 4, 6, 7))                                   # map / str
             ax = topdown_axis(fig[n, c]; title = "|U_$n|/c_$n, $(ptit(p))", backgroundcolor = :gray80, width = w3, height = h3p, aspect = nothing,
                               xlabel = n == 2 ? "Longitude" : "", ylabel = c == 1 ? "Latitude" : "", yticklabelsvisible = c == 1,
                               xticklabelsvisible = n == 2, xticks = WilkinsonTicks(3))
+            sponge_edge!(ax, run_dir, lon3, lat3)   # dotted sponge edge (runs with sponge_wrt only)
             hm = plot_curvilinear!(ax, lon3, lat3, mk3(R[(n, p)]); colormap = :viridis, colorrange = (0, lim))
             deco_map3!(ax)
         end
@@ -839,6 +844,7 @@ if any(in(mf_steps), (3, 4, 6, 7))                                   # map / str
                               xticklabelsvisible = r == 2, xticks = WilkinsonTicks(3))
             hms[r] = r == 1 ? plot_curvilinear!(ax, lon3, lat3, mk3(A[:, :, p]); colormap = cm, colorrange = (lo, hi)) :
                               plot_curvilinear!(ax, lon3, lat3, mk3(dif(p)); colormap = :balance, colorrange = (-dlim, dlim))
+            sponge_edge!(ax, run_dir, lon3, lat3)   # dotted sponge edge (runs with sponge_wrt only)
             deco_map3!(ax)
         end
         Colorbar(fig[1, 6], hms[1]; height = h3p, label = lab)

@@ -281,6 +281,7 @@ if 3 in bt_steps
                                             (dhdx, "∂h/∂x (grid ξ, across the mooring line)", :balance, (-smax, smax)),
                                             (dhdy, "∂h/∂y (grid η, along the mooring line)", :balance, (-smax, smax))])
         ax = topdown_axis(fig[1, k]; title = ttl, ylabel = k == 1 ? "Latitude" : "", backgroundcolor = :gray80)
+        sponge_edge!(ax, run_dir, lon180, lat)   # dotted sponge edge (runs with sponge_wrt only)
         hm = plot_curvilinear!(ax, lon180, lat, shw(a); colormap = cm, colorrange = cr)
         contour!(ax, lon180, lat, h; levels = [200, 1000, 2000, 3000], color = :gray40, linewidth = 0.6)
         Colorbar(fig[2, k], hm; vertical = false, flipaxis = false, label = "[m/m]")
@@ -350,8 +351,10 @@ if 4 in bt_steps
         amax = round(quantile(filter(isfinite, A), 0.99); sigdigits = 2)
         fig = Figure(size = (1100, 650), fontsize = 14)
         ax1 = topdown_axis(fig[1, 1]; title = "A_W of $c (W_BT amplitude)", backgroundcolor = :gray80)
+        sponge_edge!(ax1, run_dir, lon180, lat)   # dotted sponge edge (runs with sponge_wrt only)
         hm1 = plot_curvilinear!(ax1, lon180, lat, A; colormap = :thermal, colorrange = (0, amax))
         ax2 = topdown_axis(fig[1, 2]; title = "g_W of $c (phase at tc)", ylabel = "", backgroundcolor = :gray80)
+        sponge_edge!(ax2, run_dir, lon180, lat)   # dotted sponge edge (runs with sponge_wrt only)
         hm2 = plot_curvilinear!(ax2, lon180, lat, g; colormap = :romaO, colorrange = (0, 360))
         for ax in (ax1, ax2)
             contour!(ax, lon180, lat, h; levels = [200, 1000, 2000, 3000], color = :gray40, linewidth = 0.6)

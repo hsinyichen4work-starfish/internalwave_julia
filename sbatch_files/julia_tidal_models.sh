@@ -28,7 +28,7 @@ mkdir -p log_files
 export JULIA_PROJECT=/home/hchen54/internalwave_julia
 LOG=log_files/TIDALMODELS_${SLURM_JOB_ID}.log
 FIT_SRC=${TC_FIT_SRC:-ROMS_HYCOMparent:ROMS_GLORYSparent}
-if [ -n "$TC_SKIP_FIT" ]; then COMP_DEF=ROMS_HYCOMparent:ROMS_GLORYSparent:HYCOM:NCOM2700; else COMP_DEF=$FIT_SRC; fi
+if [ -n "$TC_SKIP_FIT" ]; then COMP_DEF=ROMS_HYCOMparent:ROMS_HYCOMdetide:ROMS_GLORYSparent:HYCOM:NCOM2700; else COMP_DEF=$FIT_SRC; fi
 COMP_SRC=${TC_COMP_SRC:-$COMP_DEF}
 FIT_SRC=${FIT_SRC//:/,}; COMP_SRC=${COMP_SRC//:/,}
 echo "fit: ${TC_SKIP_FIT:+skipped }$FIT_SRC   comparison: $COMP_SRC" | tee -a $LOG

@@ -246,6 +246,7 @@ function plot_amp(p, ptidx, group, suffix)
               ("energy ratio south / north", log10.(ratio), :balance, (-1, 1), "log₁₀(E_south / E_north)")]
     for (k, (title, data, cmap, crange, clabel)) in enumerate(panels)
         ax = topdown_axis(fig[1, k]; title = title, ylabel = k == 1 ? "Latitude" : "")
+        sponge_edge!(ax, run_dir, lon_rho, lat_rho)   # dotted sponge edge (runs with sponge_wrt only)
         hm = plot_curvilinear!(ax, lon_s, lat_s, sub(data); colormap = cmap, colorrange = crange)
         contour!(ax, lon_s, lat_s, h_s; levels = [200], color = :gray60, linewidth = 0.8)
         add_mooring!(ax)
@@ -470,6 +471,7 @@ println("frames: $(length(frame_tidx)) per kind ($(pstr(frame_tidx))), kinds $(j
         for (i, (rtitle, data)) in enumerate(rows)
             ax = topdown_axis(fig[i, j]; title = isempty(rtitle) ? ctitle : (i == 1 ? "$ctitle\n$rtitle" : rtitle),
                               xlabel = i == length(rows) ? "Longitude" : "", ylabel = j == 1 ? "Latitude" : "")
+            sponge_edge!(ax, run_dir, lon_rho, lat_rho)   # dotted sponge edge (runs with sponge_wrt only)
             hm = plot_curvilinear!(ax, lon_s, lat_s, sub(data); colormap = :balance, colorrange = (-frame_clim, frame_clim))
             contour!(ax, lon_s, lat_s, h_s; levels = [200], color = :gray40, linewidth = 0.8)
             add_mooring!(ax)

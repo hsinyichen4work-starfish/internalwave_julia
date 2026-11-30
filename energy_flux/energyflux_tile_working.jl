@@ -138,6 +138,7 @@ println("running with $(nprocs() - 1) worker processes")
                       ("|F|", Fmag ./ 1e3, :viridis, (0, flux_lim))]
             for (n, (title, data, colormap, colorrange)) in enumerate(fields)
                 ax = topdown_axis3(fig[1, 2n-1]; title = title, ylabel = n == 1 ? "Latitude" : "")
+                sponge_edge!(ax, datadir, lon_rho, lat_rho; mask = mask_rho)   # dotted sponge edge (runs with sponge_wrt only)
                 hm = plot_curvilinear!(ax, sub(lon_rho), sub(lat_rho), sub(data); colormap = colormap, colorrange = colorrange)
                 Colorbar(fig[1, 2n], hm, label = "kW m⁻¹")
             end
@@ -232,6 +233,7 @@ for b in sort(collect(keys(band_info)))
                    ("|mean F|", F_mag_mean[b], :viridis, (0, mean_lim))]
     for (n, (title, data, colormap, colorrange)) in enumerate(fields_mean)
         ax = topdown_axis3(fig_mean[1, 2n-1]; title = title, ylabel = n == 1 ? "Latitude" : "")
+        sponge_edge!(ax, datadir, lon_rho, lat_rho; mask = mask_rho)   # dotted sponge edge (runs with sponge_wrt only)
         hm = plot_curvilinear!(ax, lon_rho, lat_rho, data; colormap = colormap, colorrange = colorrange)
         Colorbar(fig_mean[1, 2n], hm, label = "kW m⁻¹")
     end

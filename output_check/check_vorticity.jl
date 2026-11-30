@@ -139,6 +139,7 @@ end
         sp = nothing   # last heatmap handle, reused for the shared Colorbar below
         for (depth, label, (row, col)) in zip(depths, depth_labels, depth_positions)
             ax = topdown_axis3(fig[row, col]; title = label)
+            sponge_edge!(ax, datadir, lon_rho, lat_rho; mask = mask_rho)   # dotted sponge edge (runs with sponge_wrt only)
             xlims!(ax, lon_lim...)
             ylims!(ax, lat_lim...)
 

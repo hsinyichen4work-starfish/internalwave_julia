@@ -235,6 +235,7 @@ function plot_field(field, u, v, title, label, cmap, outfile; colorrange = nothi
               xgridvisible = false, ygridvisible = false)
     hm = surface!(ax, lon_rho, lat_rho, zeros(size(field)); color = field, shading = NoShading,
                   colormap = cmap, colorrange = cr, nan_color = :transparent)
+    sponge_edge!(ax, datadir, lon_rho, lat_rho; mask = mask_rho)   # dotted sponge edge (runs with sponge_wrt only)
     add_quiver!(ax, u, v)
     lon_par_b === nothing ||
         lines!(ax, lon_par_b, lat_par_b; color = :black, linewidth = 2, linestyle = :dash, label = "NCOM 900m grid")

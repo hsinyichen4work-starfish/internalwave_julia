@@ -61,6 +61,7 @@ sec_zmin = -500.0   # bottom of the depth-section plots (m); set to nothing to s
 h_masked = ifelse.(mask_rho .== 0, NaN, h)
 fig = Figure(; figkw(18, 13.5)...)
 ax = topdown_axis3(fig[1, 1]; title = "Bathymetry + section line (psi row j = $j_sec)")
+sponge_edge!(ax, datadir, lon_rho, lat_rho; mask = mask_rho)   # dotted sponge edge (runs with sponge_wrt only)
 xlims!(ax, lon_lim...)
 ylims!(ax, lat_lim...)
 sp = plot_curvilinear!(ax, lon_rho, lat_rho, h_masked; colormap = :deep)   # darker = deeper

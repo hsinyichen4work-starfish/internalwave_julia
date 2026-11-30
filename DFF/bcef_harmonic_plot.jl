@@ -115,11 +115,13 @@ for c in PLOT_CONS, n in modes
         # amplitude
         ax1 = topdown_axis(fig[1, col]; title = "A′ of $title", ylabel = col == 1 ? "Latitude" : "", xlabel = "",
                            backgroundcolor = :gray80)
+        sponge_edge!(ax1, run_dir, lon, lat)   # dotted sponge edge (runs with sponge_wrt only)
         hm1 = plot_curvilinear!(ax1, lon_s, lat_s, sub(A); colormap = :thermal, colorrange = (0, amax))
         decorate!(ax1)
         Colorbar(fig[2, col], hm1; vertical = false, flipaxis = false, label = "A′ [$unit]")
         # phase
         ax2 = topdown_axis(fig[3, col]; title = "g′ of $title", ylabel = col == 1 ? "Latitude" : "", backgroundcolor = :gray80)
+        sponge_edge!(ax2, run_dir, lon, lat)   # dotted sponge edge (runs with sponge_wrt only)
         hm2 = plot_curvilinear!(ax2, lon_s, lat_s, sub(g); colormap = :romaO, colorrange = (0, 360))
         decorate!(ax2)
         Colorbar(fig[4, col], hm2; vertical = false, flipaxis = false, label = "g′ [°]", ticks = 0:90:360)
@@ -151,6 +153,7 @@ for c in FLUX_CONS, n in modes
         for (col, (data, title, clabel, cmap)) in enumerate(panels)
             ax = topdown_axis(fig[2row - 1, col]; title = "$title  ($dir)", ylabel = col == 1 ? "Latitude" : "",
                               xlabel = row == 2 ? "Longitude" : "", backgroundcolor = :gray80, titlesize = 13)
+            sponge_edge!(ax, run_dir, lon, lat)   # dotted sponge edge (runs with sponge_wrt only)
             hm = plot_curvilinear!(ax, lon_s, lat_s, sub(data); colormap = cmap, colorrange = col == 1 ? (0, lim) : (-lim, lim))
             decorate!(ax)
             Colorbar(fig[2row, col], hm; vertical = false, flipaxis = false, label = clabel)
@@ -195,6 +198,7 @@ for c in FLUX_CONS, n in modes
         ax = topdown_axis(fig[row, 1]; title = "F_$comp = ½HA_pA_$w cos(g′_p − g′_$w)\n($dir)",
                           xlabel = row == 2 ? "Longitude" : "", backgroundcolor = :gray80,
                           width = map_w, height = map_h, aspect = nothing)
+        sponge_edge!(ax, run_dir, lon, lat)   # dotted sponge edge (runs with sponge_wrt only)
         hm = plot_curvilinear!(ax, lon_s, lat_s, sub(masked(F)); colormap = :balance, colorrange = (-lim, lim))
         decorate!(ax; node_label = false)
         text!(ax, node_lon, node_lat; text = "$(round(Int, node_km)) km node", align = (:left, :center), offset = (10, 0),

@@ -233,11 +233,12 @@ const AN_TERMS = Dict(
               "mode m of cm, grad cm (dim 3) and mode n (dim 4)"))
 
 # step 10 driver: the terms of window w, band; the inputs read once per window for all its terms not yet done
+# table, inputs: the term table and the input reader (Rns.jl window_Rn passes RN_TERMS, rn_window_inputs)
 function window_An(win, data_folder, mean_root; band, terms = ["An1", "An2", "An3", "An4", "An5"], grid_file, nmode, windows = 1:win.nwin,
-                   t_ref = DateTime(1994, 1, 1), verbose = true)
+                   t_ref = DateTime(1994, 1, 1), verbose = true, table = AN_TERMS, inputs = an_window_inputs)
     td = win.td; his1 = joinpath(data_folder, td.files[1])
     own = wave_owner(win); recs_of = [findall(==(w), own) for w in 1:win.nwin]
-    for t in terms; haskey(AN_TERMS, t) || error("term $t: not one of $(sort(collect(keys(AN_TERMS))))"); end
+    for t in terms; haskey(table, t) || error("term $t: not one of $(sort(collect(keys(table))))"); end
     nm(t) = "$(t)_$(band.name)"
     fo(t, w) = window_file(joinpath(mean_root, nm(t)), nm(t), w, win.t0[w])
     done(t, w) = window_done(fo(t, w), nm(t), win, w, t_ref; nrec = length(recs_of[w]), t0 = td.tdate[recs_of[w][1]])
@@ -250,12 +251,12 @@ function window_An(win, data_folder, mean_root; band, terms = ["An1", "An2", "An
     for t in terms; mkpath(joinpath(mean_root, nm(t))); end
     t0 = time()
     for w in sort(collect(keys(todo)))
-        A = an_window_inputs(win, mean_root, w, band; grid_file, nmode, his_file = his1, t_ref)
+        A = inputs(win, mean_root, w, band; grid_file, nmode, his_file = his1, t_ref)
         rs = recs_of[w]; length(rs) == A.nt || error("window $w: $(A.nt) records in u_n, $(length(rs)) expected")
         for t in todo[w]
-            f, what, formula, dims = AN_TERMS[t]
+            f, what, formula, dims = table[t]
             a = f(A; rho0)
-            NCDataset(fo(t, w) * ".tmp", "c"; attrib = ["title" => "$(nm(t)): $what, Ans.jl", "formula" => formula,
+            NCDataset(fo(t, w) * ".tmp", "c"; attrib = ["title" => "$(nm(t)): $what, $(t[1:2])s.jl", "formula" => formula,
                                                        "modes" => "0 = barotropic (u_bt, v_bt, phi0 = 1, Phi0 = z + H, c0 = sqrt(g H)), 1..$nmode = u_n, v_n of modes$nmode",
                                                        "rho0" => rho0, "window" => w, "created" => string(now())]) do ds
                 defDim(ds, "xi_rho", size(a, 1)); defDim(ds, "eta_rho", size(a, 2))

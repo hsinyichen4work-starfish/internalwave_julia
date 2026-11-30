@@ -119,6 +119,7 @@ end
             fig = Figure(; figkw(18, 7.7)...)
             for (col, (field, comp_label)) in enumerate(((u_slice, "u (east)"), (v_slice, "v (north)")))
                 ax = topdown_axis3(fig[1, 2col - 1]; title = "$comp_label at $depth_label, $(str1[t])")
+                sponge_edge!(ax, datadir, lon_rho, lat_rho; mask = mask_rho)   # dotted sponge edge (runs with sponge_wrt only)
                 xlims!(ax, lon_lim...)
                 ylims!(ax, lat_lim...)
                 sp = plot_curvilinear!(ax, lon_rho, lat_rho, field;

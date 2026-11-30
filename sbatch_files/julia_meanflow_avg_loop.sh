@@ -17,7 +17,7 @@
 
 export PATH=/home/hchen54/.juliaup/bin${PATH:+:${PATH}}
 SRCS=(design_1113_hycom_2700 design_1116_cmems_2700 amazon_900m_dbry_0927 CMEMS)   # HYCOM, NCOM: run on aurelia
-export MF_SRC=${SRCS[$SLURM_ARRAY_TASK_ID]}
+export MF_SRC=${MF_SRC:-${SRCS[$SLURM_ARRAY_TASK_ID]}}   # a new run: sbatch --array=0 --export=ALL,MF_SRC=<run> ...
 cd /home/hchen54/internalwave_julia
 mkdir -p log_files
 SUF=$([ "${MF_DEPTH_ONLY:-0}" = 1 ] && echo _depths)

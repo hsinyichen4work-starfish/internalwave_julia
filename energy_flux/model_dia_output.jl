@@ -69,6 +69,7 @@ fields = [("up (along xi)", up_o, :balance, (-flux_lim, flux_lim)),
           ("F_mag", F_o, :viridis, (0, flux_lim))]
 for (n, (title, data, colormap, colorrange)) in enumerate(fields)
     ax = topdown_axis3(fig[1, 2n-1]; title = title, ylabel = n == 1 ? "Latitude" : "")
+    sponge_edge!(ax, datadir, lon_rho, lat_rho; mask = mask_rho)   # dotted sponge edge (runs with sponge_wrt only)
     # same flat-surface trick as plot_curvilinear!, written out here because the colour is an Observable
     hm = surface!(ax, sub(lon_rho), sub(lat_rho), zeros(size(sub(lon_rho))); color = data, shading = NoShading,
                   colormap = colormap, colorrange = colorrange)
@@ -125,6 +126,7 @@ fields_mean = [("up (along xi)", up_mean, :balance, (-mean_lim, mean_lim)),
                ("F_mag", F_mag_mean, :viridis, (0, mean_lim))]
 for (n, (title, data, colormap, colorrange)) in enumerate(fields_mean)
     ax = topdown_axis3(fig_mean[1, 2n-1]; title = title, ylabel = n == 1 ? "Latitude" : "")
+    sponge_edge!(ax, datadir, lon_rho, lat_rho; mask = mask_rho)   # dotted sponge edge (runs with sponge_wrt only)
     hm = plot_curvilinear!(ax, lon_rho, lat_rho, data; colormap = colormap, colorrange = colorrange)
     Colorbar(fig_mean[1, 2n], hm, label = "kW m⁻¹")
 end

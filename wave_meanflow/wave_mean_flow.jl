@@ -45,6 +45,7 @@ include("/home/hchen54/internalwave_julia/wave_meanflow/baroclinic_modes.jl")  #
 include("/home/hchen54/internalwave_julia/wave_meanflow/mode_check.jl")        # step 9.5: checks of steps 8-9 (bc depth mean, flux closure)
 include("/home/hchen54/internalwave_julia/wave_meanflow/gradients.jl")         # prep for An / Rn: rho_spacing, hor_deriv, ddz_*, grad2d, mode0
 include("/home/hchen54/internalwave_julia/wave_meanflow/Ans.jl")               # step 10: An terms (An1 .. An5)
+include("/home/hchen54/internalwave_julia/wave_meanflow/Rns.jl")               # step 11: Rn terms (Rn1 ..)
 
 # ============================================================================
 # (0) directories
@@ -218,5 +219,19 @@ end
 const AN_TERM_LIST = String.(split(get(ENV, "WMF_AN_TERMS", "An1,An2,An3,An4,An5"), ","))
 if 10 in STEPS
     an_files = Dict(b.name => window_An(win, data_folder, mean_root; band = b, terms = AN_TERM_LIST, grid_file,
+                                        nmode = NMODE, windows = WINDOWS) for b in MODAL_BANDS)
+end
+
+# ============================================================================
+# (11) wave - mean flow production terms between modes m, n = 0..NMODE (Rns.jl; driver window_An of Ans.jl)
+# ============================================================================
+# Rn1 = −ρ0 ⟨∫ u'·(u'·∇)U dz⟩: horizontal shear production by the background U, V (anrn_matlab/Rn1.m)
+# Rn2 = −ρ0 ⟨∫ (u' Uz + v' Vz) w' dz⟩, w' = −Σ Φm ∇·(H um)/H: vertical shear production (Rn2.m)
+# Rn3 = −(ρ0/N²) ⟨∫ b' u'·∇B dz⟩: buoyancy production by the background buoyancy gradient (Rn3.m)
+# per window mean, mode 0 = barotropic. -> mean_root/<term>_<band>/ (xi_rho, eta_rho, mode_m, mode_n) [W m-2]
+# WMF_RN_TERMS = "Rn1,Rn2,Rn3" (default), WMF_MODAL_BANDS the bands, WMF_WINDOWS the windows. Needs steps 2, 3, 4, 7, 9.
+const RN_TERM_LIST = String.(split(get(ENV, "WMF_RN_TERMS", "Rn1,Rn2,Rn3"), ","))
+if 11 in STEPS
+    rn_files = Dict(b.name => window_Rn(win, data_folder, mean_root; band = b, terms = RN_TERM_LIST, grid_file,
                                         nmode = NMODE, windows = WINDOWS) for b in MODAL_BANDS)
 end

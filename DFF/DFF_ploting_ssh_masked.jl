@@ -111,6 +111,7 @@ function plot_ssh_map(group, suffix, desc, A_n, A_s, p, tidx; fixedclim = false)
               ("energy ratio south / north", 2 .* log10.(A_s ./ A_n), :balance, (-1, 1), "log₁₀(E_S / E_N)")]
     for (k, (title, data, cmap, crange, clabel)) in enumerate(panels)
         ax = topdown_axis(fig[1, k]; title = title, ylabel = k == 1 ? "Latitude" : "", backgroundcolor = :gray80)
+        sponge_edge!(ax, run_dir, lon_rho, lat_rho)   # dotted sponge edge (runs with sponge_wrt only)
         hm = plot_curvilinear!(ax, lon_s, lat_s, sub(masked(data)); colormap = cmap, colorrange = crange)
         contour!(ax, lon_s, lat_s, h_s; levels = [h_deep], color = :gray85, linewidth = 1)
         add_mooring!(ax)
