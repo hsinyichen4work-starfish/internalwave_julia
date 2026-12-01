@@ -46,6 +46,8 @@ include("/home/hchen54/internalwave_julia/wave_meanflow/mode_check.jl")        #
 include("/home/hchen54/internalwave_julia/wave_meanflow/gradients.jl")         # prep for An / Rn: rho_spacing, hor_deriv, ddz_*, grad2d, mode0
 include("/home/hchen54/internalwave_julia/wave_meanflow/Ans.jl")               # step 10: An terms (An1 .. An5)
 include("/home/hchen54/internalwave_julia/wave_meanflow/Rns.jl")               # step 11: Rn terms (Rn1 ..)
+include("/home/hchen54/internalwave_julia/wave_meanflow/ECs.jl")               # step 14: EC terms (EC1, EC2, EC3, TC)
+include("/home/hchen54/internalwave_julia/wave_meanflow/Fns.jl")               # steps 15-16: flux, divergence, energy; modal budget
 include("/home/hchen54/internalwave_julia/wave_meanflow/mask_terms.jl")        # step 12: mask (edge, sponge, shelf) + masked area integrals
 include("/home/hchen54/internalwave_julia/wave_meanflow/time_mean_terms.jl")   # step 13: time mean of the An / Rn terms (windows 2-9)
 
@@ -244,10 +246,12 @@ end
 # dropped: the outer edge (NaN already), the WMF_SPONGE-point sponge on the 4 open boundaries (55), the shelf h < WMF_HMIN
 # (200 m, where 1/c^k blows up An3 - An5, Rn3). -> mean_root/mask/mask_h200_sp55.nc (mask, edge, sponge, shelf, h, dA) and
 # mean_root/mask/AnRn_area_h200_sp55.nc (<term>_<band>_int [W], _mean [W m-2]; mode_m, mode_n, window). Needs steps 10, 11.
+# terms of steps 12, 13 (term folders not present are skipped); the EC terms come from step 14
+const MASK_TERMS = String.(split(get(ENV, "WMF_MASK_TERMS", "An1,An2,An3,An4,An5,Rn1,Rn2,Rn3,EC1,EC2,EC3,TC"), ","))
 const SPONGE_PTS = parse(Int, get(ENV, "WMF_SPONGE", "55"))
 const HMIN_MASK  = parse(Float64, get(ENV, "WMF_HMIN", "200"))
 if 12 in STEPS
-    mask_files = window_mask_terms(win, mean_root; grid_file, sponge = SPONGE_PTS, hmin = HMIN_MASK, nmode = NMODE,
+    mask_files = window_mask_terms(win, mean_root; grid_file, sponge = SPONGE_PTS, hmin = HMIN_MASK, nmode = NMODE, terms = MASK_TERMS,
                                    bands = [b.name for b in MODAL_BANDS], windows = WINDOWS)
 end
 
@@ -260,6 +264,39 @@ end
 # Needs steps 10, 11 (and 12 for the area means).
 const TMEAN_WINDOWS = haskey(ENV, "WMF_TMEAN_WINDOWS") ? vec(collect(eval(Meta.parse(ENV["WMF_TMEAN_WINDOWS"])))) : collect(2:win.nwin-1)
 if 13 in STEPS
-    tmean_files = time_mean_terms(win, mean_root; windows = TMEAN_WINDOWS, nmode = NMODE, bands = [b.name for b in MODAL_BANDS],
+    tmean_files = time_mean_terms(win, mean_root; windows = TMEAN_WINDOWS, nmode = NMODE, terms = MASK_TERMS, bands = [b.name for b in MODAL_BANDS],
                                   mask_tag = mask_tag(SPONGE_PTS, HMIN_MASK))
+end
+
+# ============================================================================
+# (14) energy conversion terms between modes m, n = 0..NMODE (ECs.jl; driver window_An of Ans.jl)
+# ============================================================================
+# EC1 = −ρ0 C_nm ⟨um·un⟩ (KE coupling), EC2 = −Cp_nm ⟨pm pn⟩/(ρ0 cn²) (APE coupling), EC3 = −ρ0 ⟨qm un⟩·Uz_nm (three-way),
+# TC = ⟨pn um⟩·T_nm − ⟨pm un⟩·T_mn (topographic conversion, antisymmetric; row 0 = generation). Siyanbola et al. Eq. 14.
+# -> mean_root/<term>_<band>/ (xi_rho, eta_rho, mode_m, mode_n) [W m-2]. WMF_EC_TERMS, WMF_MODAL_BANDS, WMF_WINDOWS.
+# Needs steps 2, 3, 4, 7, 9. Then step 12 again (MASK_TERMS has the EC terms) for their area integrals.
+const EC_TERM_LIST = String.(split(get(ENV, "WMF_EC_TERMS", "EC1,EC2,EC3,TC"), ","))
+if 14 in STEPS
+    ec_files = Dict(b.name => window_EC(win, data_folder, mean_root; band = b, terms = EC_TERM_LIST, grid_file, nmode = NMODE,
+                                        windows = WINDOWS) for b in MODAL_BANDS)
+end
+
+# ============================================================================
+# (15) modal energy flux Fn = H⟨pn un⟩, its divergence (flux form) and the energy En (Fns.jl)
+# ============================================================================
+# -> mean_root/flux_<band>/flux_<band>_win<NNN>_<t0>.nc: Fx, Fy, divF, E (xi_rho, eta_rho, mode). Needs steps 2, 7, 9.
+if 15 in STEPS
+    flux_files = Dict(b.name => window_flux(win, data_folder, mean_root; band = b, grid_file, nmode = NMODE,
+                                            windows = WINDOWS) for b in MODAL_BANDS)
+end
+
+# ============================================================================
+# (16) mode-n budget over the mask: dEn/dt = −∇·Fn + An + Rn + ECn + Dn (Fns.jl)
+# ============================================================================
+# Σ_{m ≤ WMF_MRES} X[m, n] of every term from step 12's AnRn_area (run step 12 after step 14 so it has the EC terms);
+# dE/dt centred over windows w ± 1 -> mean_root/budget/budget_<band>_<mask>_M<M>.txt. Needs all windows of step 15.
+const MRES = parse(Int, get(ENV, "WMF_MRES", "4"))
+if 16 in STEPS
+    budgets = Dict(b.name => modal_budget(win, mean_root; band = b, nmode = NMODE, mres = MRES,
+                                          mask_tag = mask_tag(SPONGE_PTS, HMIN_MASK)) for b in MODAL_BANDS)
 end
