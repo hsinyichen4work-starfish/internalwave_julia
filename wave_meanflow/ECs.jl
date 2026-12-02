@@ -14,11 +14,14 @@ Coupling coefficients (Appendix A, Eq. A3), all from the window's modes on the w
   tanh slope: T_n0 within 0.1% of −φn(−H)∇H, the identity below within 0.3%).
 
 Terms (Eq. 14), index order [m, n]:
-  EC1  KE coupling        EC1[m, n] = −ρ0 C_nm ⟨um·un⟩
-  EC2  APE coupling       EC2[m, n] = −Cp_nm ⟨pm pn⟩ / (ρ0 cn²)
-  EC3  three-way          EC3[m, n] = −ρ0 ⟨qm un⟩·Uz_nm,   qm = Σ_l H ul·T_ml   (l = 0..NMODE)
+  EC1  three-way, KE      EC1[m, n] = −ρ0 C_nm ⟨um·un⟩          (U carries the wave across changing φ; with An1 = full KE advection)
+  EC2  three-way, APE     EC2[m, n] = −Cp_nm ⟨pm pn⟩ / (ρ0 cn²)  (U across changing N²Φ; with An3 + An5 = full APE advection)
+  EC3  three-way, shear   EC3[m, n] = −ρ0 ⟨qm un⟩·Uz_nm,   qm = Σ_l ul·T_ml = Σ_l ul·∫ φl ∇φm dz   (l = 0..NMODE)
                           (Rn2 + EC3 = ρ0 ⟨(∇·(H um) − qm) un⟩·Uz_nm: the full modal vertical velocity, i.e. the part
                           of w driven by flow across the sloping modes)
+                          qm [m s-1], same units as ∇·(H um): from w = −Σ_l ∇·(ul Φl) projected on Φm (weight N²/cm²),
+                          wm = −(∇·(H um) − Σ_l ul·G[l, m]) / H, using identity (a) for the bottom terms. No factor H
+                          (the first version had qm = Σ_l H ul·T_ml: EC3 too large by ~H, tens of GW over the mask).
   TC   topographic conversion   TC[m, n] = ⟨pn um⟩·T_nm − ⟨pm un⟩·T_mn      antisymmetric: TC[m, n] = −TC[n, m]
        m = 0: TC[0, n] = ⟨pn u_bt⟩·T_n0 = ⟨pn U_bt⟩·∇(−H) φn(−H)  barotropic-to-baroclinic generation (T_0n = 0)
        m ≥ 1: topographic scattering between baroclinic modes
@@ -156,12 +159,12 @@ function ec2(A; rho0)
     return out
 end
 
-# EC3[m, n] = −ρ0 ⟨qm un⟩·Uz_nm,  qm = Σ_l H ul·T_ml = Σ_l H (ul Gx[l, m] + vl Gy[l, m]),  Uz_nm = (1/H) ∫ ∂zU Φm φn dz
+# EC3[m, n] = −ρ0 ⟨qm un⟩·Uz_nm,  qm = Σ_l ul·G[l, m] = Σ_l (ul Gx[l, m] + vl Gy[l, m]),  Uz_nm = (1/H) ∫ ∂zU Φm φn dz
 function ec3(A; rho0)
     nx, ny, nm, nt = size(A.u); N = A.N
     q = zeros(Float32, nx, ny, nm, nt)
     @inbounds for t in 1:nt, m in 1:nm, l in 1:nm, j in 1:ny, i in 1:nx
-        q[i, j, m, t] += A.H[i, j] * (A.u[i, j, l, t] * A.Gx[i, j, l, m] + A.v[i, j, l, t] * A.Gy[i, j, l, m])
+        q[i, j, m, t] += A.u[i, j, l, t] * A.Gx[i, j, l, m] + A.v[i, j, l, t] * A.Gy[i, j, l, m]
     end
     out = Array{Float32}(undef, nx, ny, nm, nm); wu = zeros(Float64, N); wv = zeros(Float64, N)
     @inbounds for j in 1:ny, i in 1:nx
@@ -193,12 +196,12 @@ function tc(A; rho0)
 end
 
 const EC_TERMS = Dict(
-    "EC1" => (ec1, "KE coupling through the change of the modes along the background flow (Eq. 14, C_nm)",
+    "EC1" => (ec1, "three-way, KE: U carries the wave across changing phi (with An1 = full KE advection) (Eq. 14, C_nm)",
               "EC1[m,n] = -rho0 C_nm <um.un>,  C_nm = int U.grad(phi_m) phi_n dz", "mode m (dim 3) and mode n (dim 4)"),
-    "EC2" => (ec2, "APE coupling through the change of N2 Phi along the background flow (Eq. 14, Cp_nm)",
+    "EC2" => (ec2, "three-way, APE: U carries the wave across changing N2 Phi (with An3 + An5 = full APE advection) (Eq. 14, Cp_nm)",
               "EC2[m,n] = -Cp_nm <pm pn> / (rho0 cn^2),  Cp_nm = (1/cm^2) int U.grad(N2 Phi_m) Phi_n dz", "mode m (dim 3) and mode n (dim 4)"),
-    "EC3" => (ec3, "three-way term: vertical velocity of flow across the sloping modes acting on the background shear (Eq. 14)",
-              "EC3[m,n] = -rho0 <qm un>.Uz_nm,  qm = sum_l H ul.T_ml,  Uz_nm = (1/H) int dU/dz Phi_m phi_n dz", "mode m of qm (dim 3) and mode n (dim 4)"),
+    "EC3" => (ec3, "three-way, shear: vertical velocity of flow across the sloping modes acting on the background shear (Eq. 14)",
+              "EC3[m,n] = -rho0 <qm un>.Uz_nm,  qm = sum_l ul.int(phi_l grad phi_m)dz,  Uz_nm = (1/H) int dU/dz Phi_m phi_n dz", "mode m of qm (dim 3) and mode n (dim 4)"),
     "TC"  => (tc,  "topographic conversion (m = 0: barotropic-to-baroclinic generation; m >= 1: topographic scattering)",
               "TC[m,n] = <pn um>.T_nm - <pm un>.T_mn,  T_nm = int phi_m grad(phi_n) dz", "mode m (dim 3) and mode n (dim 4), antisymmetric"))
 

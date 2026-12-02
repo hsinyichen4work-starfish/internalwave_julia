@@ -58,7 +58,8 @@ const BASE = "/expanse/lustre/projects/uso102/hchen54/"
 const RUNS = Dict(
     "amazon_2700m_cmems_0801" => (fold = "amazon_2700m_cmems_0801",
                                   grid = BASE * "input/grid/roms_cmems_grd_2700m.nc",
-                                  moor = BASE * "input/grid/roms_cmems_grd_2700m_mor_edata.nc"),
+                                  moor = BASE * "input/grid/roms_cmems_grd_2700m_mor_edata.nc",
+                                  frc  = BASE * "input_cmems/frc_era5", frc_prefix = "roms_era5_frc_2700m_"),   # surface forcing (τ for WI)
 )
 
 const RUN = get(ENV, "WMF_RUN", "amazon_2700m_cmems_0801")
@@ -284,17 +285,19 @@ end
 # ============================================================================
 # (15) modal energy flux Fn = H⟨pn un⟩, its divergence (flux form) and the energy En (Fns.jl)
 # ============================================================================
-# -> mean_root/flux_<band>/flux_<band>_win<NNN>_<t0>.nc: Fx, Fy, divF, E (xi_rho, eta_rho, mode). Needs steps 2, 7, 9.
+# -> mean_root/flux_<band>/flux_<band>_win<NNN>_<t0>.nc: Fx, Fy, divF, E, dEdt, WI (xi_rho, eta_rho, mode). Needs steps 2, 7, 9.
+const WIND_WORK = get(ENV, "WMF_WIND", "1") == "1"   # WIn = <un τ> φn(0) in step 15 (0: left out)
 if 15 in STEPS
     flux_files = Dict(b.name => window_flux(win, data_folder, mean_root; band = b, grid_file, nmode = NMODE,
-                                            windows = WINDOWS) for b in MODAL_BANDS)
+                                            windows = WINDOWS, t_ref, frc_dir = WIND_WORK ? cfg.frc : nothing,
+                                            frc_prefix = cfg.frc_prefix) for b in MODAL_BANDS)
 end
 
 # ============================================================================
-# (16) mode-n budget over the mask: dEn/dt = −∇·Fn + An + Rn + ECn + Dn (Fns.jl)
+# (16) mode-n budget over the mask: dEn/dt = −∇·Fn + An + Rn + ECn + WIn + Dn (Fns.jl)
 # ============================================================================
 # Σ_{m ≤ WMF_MRES} X[m, n] of every term from step 12's AnRn_area (run step 12 after step 14 so it has the EC terms);
-# dE/dt centred over windows w ± 1 -> mean_root/budget/budget_<band>_<mask>_M<M>.txt. Needs all windows of step 15.
+# dE/dt within each window (step 15) -> mean_root/budget/budget_<band>_<mask>_M<M>.txt. Needs all windows of step 15.
 const MRES = parse(Int, get(ENV, "WMF_MRES", "4"))
 if 16 in STEPS
     budgets = Dict(b.name => modal_budget(win, mean_root; band = b, nmode = NMODE, mres = MRES,

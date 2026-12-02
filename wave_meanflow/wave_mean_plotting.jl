@@ -690,3 +690,67 @@ function fig_bar_parts(band = BAND; mmax = MMAX)
 end
 
 "barparts" in FIGS && fig_bar_parts()
+
+# ---------------------------------------------------------------- Fig 11: modal amplitudes vs time at one point
+# Hourly modal amplitudes of modes 0..MMAX (mode 0 = u_bt moved to rho, p_bt; modes ≥ 1 = u_n, p_n of step 9) at the
+# slope point of plot_ssh_windows.jl, the 10 windows joined end to end, windows shaded as in the SSH figure.
+# Each window has its own modes (window-mean N², ζ), so a jump at a window boundary would show the projection is not
+# continuous. Measure: |x(first record of w+1) − x(last record of w)| / median |hourly change inside the windows| (≈ 1 = smooth).
+# grey steps: ± √2 rms of each window (the amplitude the window-mean terms see).
+# WMF_SSH_LON / WMF_SSH_LAT pick the point (default 312.35 E, 3.02 N, h ≈ 950 m), as plot_ssh_windows.jl.
+function fig_modal_amp_time(band = BAND; mmax = MMAX, windows = 1:10)
+    lon0 = parse(Float64, get(ENV, "WMF_SSH_LON", "312.35")); lat0 = parse(Float64, get(ENV, "WMF_SSH_LAT", "3.02"))
+    lon, lat, h = NCDataset(g -> (g["lon_rho"][:, :], g["lat_rho"][:, :], g["h"][:, :]), GRID)
+    I0 = argmin(((lon .- lon0) .* cosd(lat0)) .^ 2 .+ (lat .- lat0) .^ 2); i0, j0 = Tuple(I0)
+    wf(v, w) = (d = joinpath(mean_root, v); joinpath(d, first(filter(x -> occursin(@sprintf("_win%03d_", w), x), readdir(d)))))
+    t = DateTime[]; wid = Int[]; U = zeros(0, mmax + 1); P = zeros(0, mmax + 1)
+    for w in windows
+        tt = NCDataset(d -> d["ocean_time"][:], wf("u_n_$band", w)); nt = length(tt)
+        u = zeros(nt, mmax + 1); p = zeros(nt, mmax + 1)
+        NCDataset(wf("u_bt_$band", w)) do d; a = d["u_bt_$band"].var; u[:, 1] .= 0.5 .* (a[i0-1, j0, :] .+ a[i0, j0, :]); end
+        p[:, 1] .= NCDataset(d -> d["p_bt_$band"].var[i0, j0, :], wf("p_bt_$band", w))
+        u[:, 2:end] .= permutedims(NCDataset(d -> d["u_n"].var[i0, j0, 1:mmax, :], wf("u_n_$band", w)))
+        p[:, 2:end] .= permutedims(NCDataset(d -> d["p_n"].var[i0, j0, 1:mmax, :], wf("p_n_$band", w)))
+        append!(t, tt); append!(wid, fill(w, nt)); U = vcat(U, u); P = vcat(P, p)
+    end
+    t0 = round(t[1], Day, RoundDown); x = Dates.value.(t .- t0) ./ 86_400_000
+    issorted(t) && all(diff(x) .≈ 1 / 24) || @warn "records not hourly and continuous across the windows"
+    bnd = findall(diff(wid) .!= 0)                                    # last record of each window but the last
+    inside = setdiff(1:length(t)-1, bnd)
+    jump(a) = (abs.(a[bnd .+ 1] .- a[bnd]) ./ median(abs.(diff(a)[inside])))
+    ws = [findall(==(w), wid) for w in windows]; xs = [x[r[1]] for r in ws]; xe = [x[r[end]] + 1 / 24 for r in ws]
+    @printf("%s at %.2fE %.2fN (i %d, j %d), h %.0f m: window-boundary jump / median hourly change (≈ 1 = smooth)\n",
+            band, lon[I0], lat[I0], i0, j0, h[I0])
+    for (q, A) in (("u", U), ("p", P)), n in 0:mmax
+        r = jump(A[:, n+1]); @printf("  %s mode %d: median %.2f, max %.2f\n", q, n, median(r), maximum(r))
+    end
+    fig = Figure(; figkw(19, 21)..., backgroundcolor = :white)
+    Label(fig[0, 1:2], "Modal amplitudes at the slope point, $band, joined over the windows"; halign = :left, font = :bold, fontsize = 11)
+    Label(fig[1, 1:2], @sprintf("%.2f°E, %.2f°N, h = %.0f m (grid i %d, j %d); hourly; mode 0 = u_bt (ξ, at rho), p_bt; modes ≥ 1 = u_n (ξ), p_n of step 9\n", lon[I0], lat[I0], h[I0], i0, j0) *
+          "each window has its own modes (window-mean N², ζ); shaded: windows (grey: 1, 10, filter edges); grey steps: ± √2 rms per window\n" *
+          "J = median over the 9 window boundaries of |jump across the boundary| / median |hourly change| (≈ 1: no break at the boundaries)";
+          halign = :left, justification = :left, fontsize = 7.5, color = INK2)
+    axk = (; xgridvisible = false, ygridcolor = (:black, 0.08), rightspinevisible = false, topspinevisible = false, leftspinecolor = INK2,
+           bottomspinecolor = INK2, titlealign = :left, titlesize = 9, xticks = 0:3:30, xticklabelsize = 7.5, yticklabelsize = 7.5)
+    for (c, (q, A, unit, col)) in enumerate((("u", U, "m s⁻¹", C_AN), ("p", P, "Pa", C_RN)))
+        for n in 0:mmax
+            a = A[:, n+1]; lim = 1.25 * maximum(abs, a)
+            ax = Axis(fig[n+2, c]; title = "($('a' + 2n + c - 1)) $q, mode $n" * @sprintf("   J = %.2f", median(jump(a))),
+                      ylabel = n == 0 ? unit : "", xlabel = n == mmax ? "days since $(Dates.format(t0, "yyyy-mm-dd"))" : "",
+                      xticklabelsvisible = n == mmax, axk...)
+            for (k, w) in enumerate(windows)
+                vspan!(ax, xs[k], xe[k]; color = w in TWIN ? (isodd(w) ? (col, 0.06) : (col, 0.14)) : (:black, 0.1))
+                n == 0 && text!(ax, (xs[k] + xe[k]) / 2, lim; text = "$w", align = (:center, :top), fontsize = 7, color = INK2)
+            end
+            hlines!(ax, [0]; color = INK2, linewidth = 0.5)
+            amp = [sqrt(2) * sqrt(mean(a[r] .^ 2)) for r in ws]
+            for s in (1, -1); stairs!(ax, [xs; xe[end]], s .* [amp; amp[end]]; step = :post, color = (:black, 0.45), linewidth = 0.9); end
+            lines!(ax, x, a; color = col, linewidth = 0.8)
+            xlims!(ax, 0, 30); ylims!(ax, -lim, lim)
+        end
+    end
+    rowgap!(fig.layout, 4); colgap!(fig.layout, 12)
+    savefig(@sprintf("modal_amp_time_%s_m0-%d_%.2fE_%.2fN.png", band, mmax, lon[I0], lat[I0]), fig)
+end
+
+"modeamp" in FIGS && fig_modal_amp_time()
