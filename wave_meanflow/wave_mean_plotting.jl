@@ -785,7 +785,7 @@ function budget_series(band; mmax = MMAX, mask_tag = MASK_TAG, windows = TWIN)
     end
 end
 
-function draw_budget_bars(bars, file; title, subtitle)
+function draw_budget_bars(bars, file; title, subtitle, nref = 0)      # nref: trailing reference bars, not in the sum
     names = first.(bars); vals = last.(bars)
     μ = mean.(vals); σ = std.(vals); x = 1:length(bars)
     fig = Figure(; figkw(length(bars) > 9 ? 21 : 18, 10.5)..., backgroundcolor = :white)
@@ -795,6 +795,7 @@ function draw_budget_bars(bars, file; title, subtitle)
               topspinevisible = false, bottomspinecolor = INK2, ytickcolor = INK2, xtickcolor = INK2, xticksvisible = false)
     hlines!(ax, [0]; color = INK, linewidth = 1)
     vlines!(ax, [1.5]; color = (INK2, 0.5), linewidth = 0.8, linestyle = :dash)          # tendency | the terms
+    nref > 0 && vlines!(ax, [length(bars) - nref + 0.5]; color = (INK2, 0.5), linewidth = 0.8, linestyle = :dash)   # | reference
     barplot!(ax, x, μ; color = [b[3] for b in bars], gap = 0.35, strokewidth = 0)
     errorbars!(ax, x, μ, σ; color = INK, whiskerwidth = 6, linewidth = 1)
     for (i, v) in enumerate(vals)
@@ -807,7 +808,7 @@ function draw_budget_bars(bars, file; title, subtitle)
     ylims!(ax, min(lo, 0) - 0.15 * (hi - lo), max(hi, 0) + 0.15 * (hi - lo))
     savefig(file, fig)
     for (n, m, s) in zip(names, μ, σ); @printf("    %-22s %8.4f ± %.4f\n", replace(n, "\n" => " "), m, s); end
-    @printf("    check: Σ terms − dE/dt = %.2e GW\n", sum(μ[2:end]) - μ[1])
+    @printf("    check: Σ terms − dE/dt = %.2e GW\n", sum(μ[2:end-nref]) - μ[1])
     return fig
 end
 
@@ -830,10 +831,14 @@ function fig_budget_bars(band = BAND; mmax = MMAX)
     draw_budget_bars(bars, "budget_bars_$(band)_m0-$(mmax)_$MASK_TAG.png"; title = "Mode-n energy budget, $band, modes 0–$mmax",
                      subtitle = tw * "; wind, topo split into n = 0 / n = 1–$mmax")
     # baroclinic modes 1..mmax only
-    bars = [(lab, "$lab\n$sub", C_BUDGET[lab], term(ts, 1:mmax)) for (lab, sub, ts) in BUDGET_GROUPS]
-    println("$band, mask $MASK_TAG, budget of modes 1-$mmax [GW]")
-    draw_budget_bars(bars, "budget_bars_$(band)_m1-$(mmax)_$MASK_TAG.png";
-                     title = "Mode-n energy budget, $band, baroclinic modes 1–$mmax", subtitle = tw * "; topo = generation from mode 0")
+    bars = Any[(lab, "$lab\n$sub", C_BUDGET[lab], term(ts, 1:mmax)) for (lab, sub, ts) in BUDGET_GROUPS]
+    for (lab, sub, ts) in BUDGET_GROUPS                                        # mode-0 reference: TC0, WI0
+        lab in ("topo", "wind") && push!(bars, ("$lab n=0", "$lab\n$(replace(sub, "n" => "0"))\nmode 0", (C_BUDGET[lab], 0.45), term(ts, 0:0)))
+    end
+    println("$band, mask $MASK_TAG, budget of modes 1-$mmax [GW] (+ mode-0 wind, topo for reference)")
+    draw_budget_bars(bars, "budget_bars_$(band)_m1-$(mmax)_$MASK_TAG.png"; nref = 2,
+                     title = "Mode-n energy budget, $band, baroclinic modes 1–$mmax",
+                     subtitle = tw * "; topo = generation from mode 0\nright of the 2nd dashed line: mode-0 wind work and topo (−generation) for reference, not in the modes 1–$mmax sum")
 end
 "budgetbars" in FIGS && fig_budget_bars()
 
