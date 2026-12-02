@@ -14,7 +14,13 @@
 #
 # Runs on Expanse or aurelia (paths by host). Models without a file are skipped with a message.
 #   expanse: sbatch --mem=32G -t 2:00:00 -A uso102 -p shared --wrap="julia --project=. model_validation/mooring/mooring_hovmoller_models.jl"
-#   HOV_FIG=<folder> to save somewhere else.
+#   HOV_FIG=<folder> to save somewhere else; HOV_PLOT=0 skips the Hovmöller figures, HOV_SKILL=0 the skill.
+#
+# Skill (figure_path/skill): the similarity of every model to HYCOM and to GLORYS on each depth's Hovmöller
+# (x-time) field, the same statistics as the maps of model_comp_quantification.jl (r, E′, Ê, B; equal weights,
+# the x-time points valid in all models), and the complex (vector) correlation of u, v (Kundu 1976). All models are
+# put on one 6-hourly time axis (GLORYS sampling) by linear interpolation of the low-passed fields, over
+# skill_t0..skill_t1 (2 days inside the shown period, away from the low-pass edge of ROMS HYCOM parent).
 
 using NCDatasets, CairoMakie, Dates, Statistics, DSP, Printf, GibbsSeaWater
 CairoMakie.activate!()
@@ -26,7 +32,7 @@ const P = HOST == "expanse" ?
      hycom = "/expanse/lustre/projects/uso102/hchen54/mooring_extract/HYCOM/",
      ncom = "/expanse/lustre/projects/uso102/hchen54/mooring_extract/NCOM2700/") :
     (func = "/home/hsinyi/Documents/Julia/function/", ext = "/home/hsinyi/roms_data/mooring_extract/",
-     fig = "/home/hsinyi/figure/model_comp_hov",
+     fig = "/home/hsinyi/figure/20261202_model_comp_hov",
      hycom = "/home/hsinyi/roms_data/HYCOM_mooring/", ncom = "/home/hsinyi/roms_data/NCOM_mooring_2700/")
 include(joinpath(P.func, "fig_setup.jl"))        # figkw, figsave
 include(joinpath(P.func, "butter_filters.jl"))   # lowhighpass_butter
@@ -54,6 +60,16 @@ t0, t1        = DateTime(2022, 8, 22), DateTime(2022, 11, 30)   # period shown (
 min_uv_clim   = 1.0                        # u, v colour range is at least ±this (m/s) below the surface
 speed_max     = Dict(0.0 => 1.5, 100.0 => 1.25, 200.0 => 1.25)   # fixed speed colour range 0..this (m/s)
 fig_w_cm, fig_h_cm = 24.0, 26.0
+do_plot       = get(ENV, "HOV_PLOT", "1") != "0"     # Hovmöller figures
+do_skill      = get(ENV, "HOV_SKILL", "1") != "0"    # skill tables (figure_path/skill)
+short_of = Dict("GLORYS" => "GLORYS", "HYCOM" => "HYCOM", "NCOM 2700m" => "NCOM",
+                "ROMS 2700m (GLORYS parent)" => "ROMS G", "ROMS 2700m (HYCOM parent)" => "ROMS H",
+                "ROMS 2700m (HYCOM detide)" => "ROMS HD")
+skill_order   = ["ROMS 2700m (HYCOM parent)", "ROMS 2700m (GLORYS parent)", "ROMS 2700m (HYCOM detide)",
+                 "HYCOM", "NCOM 2700m", "GLORYS"]   # table columns, as in model_comp_quantification.jl
+skill_refs    = ["HYCOM", "GLORYS"]
+skill_t0, skill_t1 = DateTime(2022, 8, 24), DateTime(2022, 11, 28)
+skill_dt      = Hour(6)
 
 missing_files = [m for (m, f) in models if !isfile(f)]
 for m in missing_files
@@ -192,16 +208,206 @@ hov_vars = (   # (field, long name, colourbar label, colormap, kind) ; kind = :p
 tc = round(Int, Tcut)
 tr_title = replace(transect_name, "_" => " – ")
 
+# ============================================================================================================
+# Skill: similarity of each model to HYCOM and to GLORYS on the Hovmöller (x-time) field of each depth
+# ============================================================================================================
+# Equal weights over the (x, time) points valid in every model (w = 1/N), x̄ = Σ w x, σ² = Σ w (x - x̄)²:
+#   r   pattern correlation (means removed)        E′  centred RMS difference √Σ w [(x_m - x̄_m) - (x_r - x̄_r)]²
+#   Ê   E′ / √[(σ_m² + σ_r²)/2] (0 = identical, √2 = uncorrelated)       B   mean difference x̄_m - x̄_r
+# Vector correlation (Kundu 1976) of w = u + iv, means not removed: ρ = ⟨a b*⟩ / √(⟨|a|²⟩⟨|b|²⟩), a = model,
+# b = reference; |ρ|, θ = arg ρ (model ccw from ref), Re ρ, |g| = |⟨a b*⟩ / ⟨|b|²⟩| (amplitude ratio).
+function similarity(xm, xr, w)
+    mm, mr = sum(w .* xm), sum(w .* xr)
+    am, ar = xm .- mm, xr .- mr
+    σm, σr = sqrt(sum(w .* am .^ 2)), sqrt(sum(w .* ar .^ 2))
+    E = sqrt(sum(w .* (am .- ar) .^ 2))
+    return (; r = sum(w .* am .* ar) / (σm * σr), E, Ehat = E / sqrt((σm^2 + σr^2) / 2), B = mm - mr, σm, σr)
+end
+function vector_corr(ua, va, ub, vb, w)
+    a, b = complex.(ua, va), complex.(ub, vb)
+    ab = sum(w .* a .* conj.(b))
+    aa, bb = sum(w .* abs2.(a)), sum(w .* abs2.(b))
+    ρ = ab / sqrt(aa * bb)
+    return (; absρ = abs(ρ), θ = rad2deg(angle(ρ)), reρ = real(ρ), absg = abs(ab / bb))
+end
+
+# (x, time) field on its own time axis -> (x, skill time); linear in time, NaN outside the record or next to a NaN
+const skill_time = collect(skill_t0:skill_dt:skill_t1)
+function to_skill_time(time, f)
+    th = Dates.value.(time .- skill_t0) ./ 3_600_000
+    out = fill(NaN, size(f, 1), length(skill_time))
+    for (j, t) in enumerate(Dates.value.(skill_time .- skill_t0) ./ 3_600_000)
+        k = searchsortedlast(th, t)
+        (k < 1 || k > length(th)) && continue
+        if th[k] == t
+            out[:, j] = f[:, k]
+        elseif k < length(th)
+            w = (t - th[k]) / (th[k+1] - th[k])
+            out[:, j] = (1 - w) .* f[:, k] .+ w .* f[:, k+1]
+        end
+    end
+    return out
+end
+
+skill_vars = (   # (field, name in titles / csv, unit)
+    (:temp, "temp", "°C"), (:salt, "salt", "PSU"), (:u, "u", "m/s"), (:v, "v", "m/s"), (:speed, "speed", "m/s"))
+const sim_metrics = ["r", "E", "Ehat", "B"]
+const vc_metrics  = ["absρ", "θ", "reρ", "absg"]
+skill_path = joinpath(figure_path, "skill")
+sim_rows, vc_rows = String[], String[]
+SIM = Dict{Tuple{String,String},Dict{String,Matrix{Float64}}}()   # (dtag, var) => metric => (ref, model)
+cols_of(lev) = [m for m in skill_order if haskey(lev, m)]
+
+function skill_depth!(lev, d, dname, dtag)
+    cols = cols_of(lev); refs = [r for r in skill_refs if r in cols]
+    F = Dict(m => Dict(q => to_skill_time(lev[m].time, getproperty(lev[m], q)) for (q, _, _) in skill_vars) for m in cols)
+    for (q, vname, unit) in skill_vars
+        C = reduce((a, b) -> a .& b, [isfinite.(F[m][q]) for m in cols])   # x-time points valid in all models
+        w = fill(1 / count(C), count(C))
+        S = Dict(mt => fill(NaN, length(refs), length(cols)) for mt in sim_metrics)
+        σo = Dict{String,Float64}()
+        for (a, ref) in enumerate(refs), (b, m) in enumerate(cols)
+            m == ref && continue
+            s = similarity(F[m][q][C], F[ref][q][C], w)
+            for mt in sim_metrics; S[mt][a, b] = getfield(s, Symbol(mt)); end
+            σo[ref] = s.σr
+            push!(sim_rows, join((dtag, vname, ref, m, count(C), round(s.r, digits = 4), round(s.E, sigdigits = 4),
+                                  round(s.Ehat, digits = 4), round(s.B, sigdigits = 4), round(s.σm, sigdigits = 4),
+                                  round(s.σr, sigdigits = 4)), ","))
+        end
+        SIM[(dtag, vname)] = S
+        plot_sim_table(S, cols, refs, (; unit), sim_metrics, σo,
+            "Similarity of the $vname Hovmöller at $dname (M1 – CPIES7, $tc h low-pass) to HYCOM and to GLORYS\n" *
+            "x-time points along the transect, $(Dates.format(skill_t0, "mm/dd"))–$(Dates.format(skill_t1, "mm/dd")) " *
+            "every $(Dates.value(skill_dt)) h, equal weights\nROMS H / G / HD: ROMS 2700m HYCOM / GLORYS parent / HYCOM detide",
+            joinpath(skill_path, "hovskill_$(dtag)_$(vname).png"))
+    end
+    # vector correlation of u, v
+    C = reduce((a, b) -> a .& b, [isfinite.(F[m][:u]) .& isfinite.(F[m][:v]) for m in cols])
+    w = fill(1 / count(C), count(C))
+    VC = Dict(mt => fill(NaN, length(refs), length(cols)) for mt in vc_metrics)
+    for (a, ref) in enumerate(refs), (b, m) in enumerate(cols)
+        m == ref && continue
+        s = vector_corr(F[m][:u][C], F[m][:v][C], F[ref][:u][C], F[ref][:v][C], w)
+        for mt in vc_metrics; VC[mt][a, b] = getfield(s, Symbol(mt)); end
+        push!(vc_rows, join((dtag, ref, m, count(C), round(s.absρ, digits = 4), round(s.θ, digits = 2),
+                             round(s.reρ, digits = 4), round(s.absg, digits = 4)), ","))
+    end
+    plot_vc_table(VC, cols, refs,
+        "Complex (vector) correlation of the velocity Hovmöller at $dname (M1 – CPIES7, $tc h low-pass)\n" *
+        "with HYCOM and with GLORYS, x-time points, equal weights",
+        joinpath(skill_path, "hovskill_$(dtag)_vector_correlation.png"))
+end
+
+# one panel per metric, rows = reference, columns = model, the value in each cell (as model_comp_quantification.jl)
+function cell_table!(fig, pos, M, cols, refs, title, cmap, crange; fmt, dark)
+    ax = Axis(fig[pos...]; title = title, titlesize = 9, titlegap = 2, yreversed = true,
+              xticks = (1:length(cols), [replace(short_of[k], " " => "\n") for k in cols]), xticklabelsize = 8,
+              yticks = (1:length(refs), ["ref " * short_of[k] for k in refs]), yticklabelsize = 8)
+    hm = heatmap!(ax, 1:length(cols), 1:length(refs), M'; colormap = cmap, colorrange = crange, nan_color = :grey90)
+    for a in axes(M, 1), b in axes(M, 2)
+        isnan(M[a, b]) && (text!(ax, b, a; text = "—", align = (:center, :center), fontsize = 8); continue)
+        frac = (M[a, b] - crange[1]) / (crange[2] - crange[1])
+        text!(ax, b, a; text = fmt(M[a, b]), align = (:center, :center), fontsize = 8, color = dark(frac) ? :white : :black)
+    end
+    return hm
+end
+function plot_sim_table(S, cols, refs, info, metrics, σo, title, fname)
+    metric_title = Dict("r" => "pattern correlation r", "E" => "centred RMS diff. E′ ($(info.unit))",
+                        "Ehat" => "normalised E′ (Ê)", "B" => "mean diff. B = model − ref ($(info.unit))")
+    fig = Figure(; figkw(18, 4.2 * cld(length(metrics), 2) + 1.8)..., figure_padding = (4, 8, 4, 4))
+    for (n, m) in enumerate(metrics)
+        good = filter(!isnan, S[m])
+        cmap, crange = m == "r"    ? (:viridis, (min(0.5, floor(minimum(good), digits = 1)), 1.0)) :
+                       m == "Ehat" ? (Reverse(:viridis), (0.0, max(1.0, ceil(maximum(good), digits = 1)))) :
+                       m == "E"    ? (Reverse(:viridis), (0.0, ceil(maximum(good), sigdigits = 2))) :
+                                     (:balance, (-1, 1) .* ceil(maximum(abs.(good)), sigdigits = 2))
+        r_, c_ = fldmod1(n, 2)
+        hm = cell_table!(fig, (r_, 2c_ - 1), S[m], cols, refs, metric_title[m], cmap, crange;
+            fmt = x -> string(round(x, sigdigits = m == "r" ? 3 : 2)),
+            dark = f -> m == "B" ? abs(f - 0.5) > 0.3 : (m == "r" ? f < 0.5 : f > 0.5))
+        Colorbar(fig[r_, 2c_], hm; width = 7)
+    end
+    Label(fig[0, :], title, fontsize = 9, tellwidth = false)
+    fmt(x) = string(round(x, sigdigits = 3))
+    σtxt = join(["ref $(short_of[ref]): σ_o = $(fmt(σo[ref])), √2 σ_o = $(fmt(sqrt(2) * σo[ref])), 2 σ_o = $(fmt(2σo[ref])) $(info.unit)"
+                 for ref in refs if haskey(σo, ref)], "\n")
+    Label(fig[cld(length(metrics), 2) + 1, :], σtxt * "\nσ_o: x-time std of the reference; E′ = √2 σ_o for an " *
+          "uncorrelated field of the same σ, 2 σ_o for an anti-correlated one",
+          fontsize = 8, halign = :left, justification = :left, tellwidth = false)
+    rowgap!(fig.layout, 6); colgap!(fig.layout, 4)
+    mkpath(dirname(fname)); figsave(fname, fig)
+    println("saved ", fname)
+end
+function plot_vc_table(VC, cols, refs, title, fname)
+    vc_title = Dict("absρ" => "|ρ|, rotation allowed", "θ" => "θ = arg ρ (°, model ccw from ref)",
+                    "reρ" => "Re ρ = |ρ| cos θ, no rotation", "absg" => "|g|, amplitude ratio model / ref")
+    fig = Figure(; figkw(18, 4.2 * 2 + 2.5)..., figure_padding = (4, 8, 4, 4))
+    for (n, m) in enumerate(vc_metrics)
+        good = filter(!isnan, VC[m])
+        cmap, crange = m == "θ"    ? (:balance, (-1, 1) .* max(5.0, ceil(maximum(abs.(good))))) :
+                       m == "absg" ? (:balance, (1 - max(0.2, maximum(abs.(good .- 1))), 1 + max(0.2, maximum(abs.(good .- 1))))) :
+                                     (:viridis, (min(0.5, floor(minimum(good), digits = 1)), 1.0))
+        r_, c_ = fldmod1(n, 2)
+        hm = cell_table!(fig, (r_, 2c_ - 1), VC[m], cols, refs, vc_title[m], cmap, crange;
+            fmt = x -> m == "θ" ? "$(round(x, digits = 1))°" : string(round(x, digits = 3)),
+            dark = f -> m in ("θ", "absg") ? abs(f - 0.5) > 0.3 : f < 0.5)
+        Colorbar(fig[r_, 2c_], hm; width = 7)
+    end
+    Label(fig[0, :], title, fontsize = 9, tellwidth = false)
+    Label(fig[3, :], "w = u + iv, ρ = ⟨a b*⟩ / √(⟨|a|²⟩⟨|b|²⟩), a = model, b = reference, means not removed (Kundu 1976)\n" *
+          "θ > 0: the model's flow is rotated counterclockwise from the reference's; g = ⟨a b*⟩ / ⟨|b|²⟩, arg g = θ",
+          fontsize = 8, halign = :left, justification = :left, tellwidth = false)
+    rowgap!(fig.layout, 6); colgap!(fig.layout, 4)
+    mkpath(dirname(fname)); figsave(fname, fig)
+    println("saved ", fname)
+end
+
+# summary: r and Ê of every model vs each reference, rows = variable at each depth
+function plot_skill_summary(cols, refs, dtags, fname)
+    rows = [(dt, v) for dt in dtags for (_, v, _) in skill_vars]
+    rowlab = ["$v $(dt == "surf" ? "surf" : dt)" for (dt, v) in rows]
+    fig = Figure(; figkw(18, 0.55 * length(rows) * 2 + 4)..., figure_padding = (4, 8, 4, 4))
+    for (a, ref) in enumerate(refs), (c, (m, mtitle, cmap, crange)) in enumerate((
+            ("r", "pattern correlation r", :viridis, (0.0, 1.0)), ("Ehat", "normalised E′ (Ê)", Reverse(:viridis), (0.0, 1.5))))
+        M = [SIM[rw][m][a, b] for rw in rows, b in eachindex(cols)]
+        ax = Axis(fig[a, 2c-1]; title = "$mtitle, ref $(short_of[ref])", titlesize = 9, titlegap = 2, yreversed = true,
+                  xticks = (1:length(cols), [replace(short_of[k], " " => "\n") for k in cols]), xticklabelsize = 8,
+                  yticks = (1:length(rows), c == 1 ? rowlab : fill("", length(rows))), yticklabelsize = 7)
+        hm = heatmap!(ax, 1:length(cols), 1:length(rows), M'; colormap = cmap, colorrange = crange,
+                      lowclip = :black, highclip = :black, nan_color = :grey90)
+        for i in axes(M, 1), j in axes(M, 2)
+            isnan(M[i, j]) && (text!(ax, j, i; text = "—", align = (:center, :center), fontsize = 6); continue)
+            frac = clamp((M[i, j] - crange[1]) / (crange[2] - crange[1]), 0, 1)
+            text!(ax, j, i; text = string(round(M[i, j], digits = 2)), align = (:center, :center), fontsize = 6,
+                  color = (m == "r" ? frac < 0.5 : frac > 0.5) ? :white : :black)
+        end
+        hlines!(ax, [length(skill_vars) + 0.5, 2length(skill_vars) + 0.5]; color = :white, linewidth = 2)   # depths
+        Colorbar(fig[a, 2c], hm; width = 7)
+    end
+    Label(fig[0, :], "Similarity of the Hovmöller fields along M1 – CPIES7 ($tc h low-pass) to HYCOM (top) and GLORYS (bottom)\n" *
+          "x-time points, $(Dates.format(skill_t0, "mm/dd"))–$(Dates.format(skill_t1, "mm/dd")), equal weights",
+          fontsize = 9, tellwidth = false)
+    rowgap!(fig.layout, 6); colgap!(fig.layout, 4)
+    mkpath(dirname(fname)); figsave(fname, fig)
+    println("saved ", fname)
+end
+
+# ============================================================================================================
+# Main: per depth, the Hovmöller figures and the skill
+# ============================================================================================================
+dtags = String[]
 for d in hov_depths
     lev = Dict(m => load_level(f, d; insitu = m in insitu_models) for (m, f) in models)
     dname = d == 0 ? "surface" : "$(round(Int, d)) m"
     dtag  = d == 0 ? "surf" : "$(round(Int, d))m"
+    push!(dtags, dtag)
     for (m, _) in models
         h = lev[m]
         println("depth $dname | $m: $(round(h.z_used, digits = 1)) m, $(length(h.time)) records ",
                 "$(first(h.time)) to $(last(h.time))")
     end
-    for (q, long, cblabel, cmap, kind) in hov_vars
+    do_plot && for (q, long, cblabel, cmap, kind) in hov_vars
         fields = [getproperty(lev[m], q) for (m, _) in models]
         if kind == :dir
             clim, ticks = (0.0, 360.0), 0:90:360
@@ -217,5 +423,19 @@ for d in hov_depths
         plot_hovmoller(lev, q; clim = clim, ticks = ticks, colormap = cmap, cblabel = cblabel,
             title = "$long at $dname along $tr_title, $tc h low-pass", fname = "hov_$(dtag)_$(q)_lp$(tc)h.png")
     end
+    do_skill && skill_depth!(lev, d, dname, dtag)
+end
+if do_skill
+    cols = [m for m in skill_order if m in first.(models)]
+    refs = [r for r in skill_refs if r in cols]
+    for (name, header, rows) in (("hovskill_similarity.csv",
+            "depth,var,reference,model,n_points,r,E_centred_rms,E_hat,B_model_minus_ref,sigma_model,sigma_ref", sim_rows),
+            ("hovskill_vector_correlation.csv",
+            "depth,reference,model,n_points,abs_rho,theta_deg_ccw,re_rho,abs_gain", vc_rows))
+        fn = joinpath(skill_path, name)
+        open(io -> (println(io, header); foreach(r -> println(io, r), rows)), fn, "w")
+        println("saved ", fn)
+    end
+    plot_skill_summary(cols, refs, dtags, joinpath(skill_path, "hovskill_summary.png"))
 end
 isempty(missing_files) || println("skipped (no file): ", join(missing_files, ", "))
