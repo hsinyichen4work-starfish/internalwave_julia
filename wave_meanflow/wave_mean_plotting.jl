@@ -754,3 +754,189 @@ function fig_modal_amp_time(band = BAND; mmax = MMAX, windows = 1:10)
 end
 
 "modeamp" in FIGS && fig_modal_amp_time()
+
+# ---------------------------------------------------------------- Fig 12: the mode-n budget of step 16, grouped
+# From budget/budget_<band>_<mask>_M<mmax>.nc (Fns.jl): every term is Σ_{m<=mmax} X[m, n] over the mask [W].
+#   dE/dt = −∇·F + KE adv. + APE adv. + production + WI + TC + EC + D
+# Two figures:
+#   budget_bars_<band>_m0-4_<mask>.png   modes n = 0..4 summed; WI and TC split into mode 0 and modes 1-4, since the
+#                                        sum over all of 0..4 cancels TC exactly (antisymmetric) and mixes the
+#                                        barotropic wind work with the baroclinic one
+#   budget_bars_<band>_m1-4_<mask>.png   baroclinic modes n = 1..4 only (m = 0..4): TC = generation from mode 0
+const BUDGET_GROUPS = [   # label, terms of the .nc summed (single or several)
+    ("dE/dt", "tendency", ["dEdt"]),
+    ("KE adv.", "An1+2", ["An1", "An2"]),
+    ("APE adv.", "An3+4+5", ["An3", "An4", "An5"]),
+    ("production", "Rn1+2+3", ["Rn1", "Rn2", "Rn3"]),
+    ("wind", "WIn", ["WI"]),
+    ("topo", "TCn", ["TC"]),
+    ("three-way", "EC1+2+3", ["EC1", "EC2", "EC3"]),
+    ("flux div.", "−∇·Fn", ["divF"]),
+    ("residual", "Dn", ["D"])]
+const C_BUDGET = Dict("dE/dt" => colorant"#4d4d4d", "KE adv." => colorant"#257de0", "APE adv." => colorant"#00b894",
+                      "production" => colorant"#f47230", "wind" => colorant"#6a4ce2", "topo" => colorant"#f2a600",
+                      "three-way" => colorant"#d6457a", "flux div." => colorant"#1f9bb8", "residual" => colorant"#a8a8a8")
+
+function budget_series(band; mmax = MMAX, mask_tag = MASK_TAG, windows = TWIN)
+    f = joinpath(mean_root, "budget", "budget_$(band)_$(mask_tag)_M$(mmax).nc")
+    NCDataset(f) do d
+        wk = Int.(d["window"][:]); iw = [findfirst(==(w), wk) for w in windows]
+        Dict(k => Float64.(d[k][1:mmax+1, iw]) ./ 1e9 for k in keys(d) if ndims(d[k]) == 2), d.attrib["dEdt_method"]   # GW, (mode, window)
+    end
+end
+
+function draw_budget_bars(bars, file; title, subtitle)
+    names = first.(bars); vals = last.(bars)
+    μ = mean.(vals); σ = std.(vals); x = 1:length(bars)
+    fig = Figure(; figkw(length(bars) > 9 ? 21 : 18, 10.5)..., backgroundcolor = :white)
+    ax = Axis(fig[1, 1]; ylabel = "area integral (GW)", xticks = (x, [b[2] for b in bars]), xticklabelsize = 8,
+              title, titlealign = :left, titlesize = 11, subtitle, subtitlesize = 8, subtitlecolor = INK2,
+              xgridvisible = false, ygridcolor = (:black, 0.08), leftspinevisible = false, rightspinevisible = false,
+              topspinevisible = false, bottomspinecolor = INK2, ytickcolor = INK2, xtickcolor = INK2, xticksvisible = false)
+    hlines!(ax, [0]; color = INK, linewidth = 1)
+    vlines!(ax, [1.5]; color = (INK2, 0.5), linewidth = 0.8, linestyle = :dash)          # tendency | the terms
+    barplot!(ax, x, μ; color = [b[3] for b in bars], gap = 0.35, strokewidth = 0)
+    errorbars!(ax, x, μ, σ; color = INK, whiskerwidth = 6, linewidth = 1)
+    for (i, v) in enumerate(vals)
+        scatter!(ax, i .+ range(-0.12, 0.12; length = length(v)), v; color = INK2, markersize = 4)
+        m = μ[i]; y = m >= 0 ? max(m + σ[i], maximum(v)) : min(m - σ[i], minimum(v))
+        text!(ax, i, y; text = @sprintf("%.3f", m), align = (:center, m >= 0 ? :bottom : :top),
+              offset = (0, m >= 0 ? 3 : -3), fontsize = 8, color = INK)
+    end
+    lo = minimum(minimum.(vals)); hi = maximum(maximum.(vals))
+    ylims!(ax, min(lo, 0) - 0.15 * (hi - lo), max(hi, 0) + 0.15 * (hi - lo))
+    savefig(file, fig)
+    for (n, m, s) in zip(names, μ, σ); @printf("    %-22s %8.4f ± %.4f\n", replace(n, "\n" => " "), m, s); end
+    @printf("    check: Σ terms − dE/dt = %.2e GW\n", sum(μ[2:end]) - μ[1])
+    return fig
+end
+
+function fig_budget_bars(band = BAND; mmax = MMAX)
+    S, method = budget_series(band; mmax)
+    term(ts, ns) = vec(sum(sum(S[t][ns .+ 1, :] for t in ts); dims = 1))      # Σ over modes ns -> (window)
+    tw = "mean of windows $(first(TWIN))–$(last(TWIN)) (±1 std, dots = single windows); $MASK_TXT\nterms = Σ_{m≤$mmax} X[m,n]; > 0: mode n gains; dE/dt = sum of the bars right of the dashed line"
+    # modes 0..mmax, wind and TC split into n = 0 and n = 1..mmax
+    bars = []
+    for (lab, sub, ts) in BUDGET_GROUPS
+        c = C_BUDGET[lab]
+        if lab in ("wind", "topo")
+            push!(bars, ("$lab n=0", "$lab\n$sub\nn = 0", (c, 0.45), term(ts, 0:0)))
+            push!(bars, ("$lab n=1-$mmax", "$lab\n$sub\nn = 1–$mmax", c, term(ts, 1:mmax)))
+        else
+            push!(bars, (lab, "$lab\n$sub", c, term(ts, 0:mmax)))
+        end
+    end
+    println("$band, mask $MASK_TAG, budget of modes 0-$mmax [GW] ($method)")
+    draw_budget_bars(bars, "budget_bars_$(band)_m0-$(mmax)_$MASK_TAG.png"; title = "Mode-n energy budget, $band, modes 0–$mmax",
+                     subtitle = tw * "; wind, topo split into n = 0 / n = 1–$mmax")
+    # baroclinic modes 1..mmax only
+    bars = [(lab, "$lab\n$sub", C_BUDGET[lab], term(ts, 1:mmax)) for (lab, sub, ts) in BUDGET_GROUPS]
+    println("$band, mask $MASK_TAG, budget of modes 1-$mmax [GW]")
+    draw_budget_bars(bars, "budget_bars_$(band)_m1-$(mmax)_$MASK_TAG.png";
+                     title = "Mode-n energy budget, $band, baroclinic modes 1–$mmax", subtitle = tw * "; topo = generation from mode 0")
+end
+"budgetbars" in FIGS && fig_budget_bars()
+
+# ---------------------------------------------------------------- Fig 13: topographic conversion TC0, total vs modal
+# total:  TC0 = −⟨p_bc(−H) U_bt·∇H⟩ [W m-2], p_bc(−H) = p_wave(bottom rho level) − p_bt + ρ0 g ζ_wave (exact: p_bt is
+#         ρ0 g ζ_wave + the depth mean of p_wave), U_bt = (u_bt, v_bt) at rho, H = h + ζbar of the window (as ECs.jl).
+#         Equals Σ_{n≥1} TC[0, n] for all modes (T_n0 = −φn(−H)∇H, Σ pn φn(−H) = p_bc(−H)).
+# modal:  TC[0, n] of step 14 (TC_<band> files), n = 1..NMODE.
+# -> tc0_maps_<band>_<mask>.png: (a) total, (b) Σ_{n=1..4} TC[0, n], (c) bars over the mask, mean of windows TWIN.
+#    The per-window total maps are kept in mean_root/tmean/TC0_total_<band>.nc (computed once).
+include("/home/hchen54/internalwave_julia/wave_meanflow/gradients.jl")       # grad2d, rho_spacing
+function tc0_total(band; windows = 1:10)
+    fo = joinpath(mean_root, "tmean", "TC0_total_$band.nc")
+    if isfile(fo)
+        T = NCDataset(d -> (wk = Int.(d["window"][:]); all(in(wk), windows) ? d["TC0_total"].var[:, :, [findfirst(==(w), wk) for w in windows]] : nothing), fo)
+        T === nothing || return Float64.(T)
+    end
+    h, pm, pn = NCDataset(g -> (Float64.(g["h"].var[:, :]), g["pm"].var[:, :], g["pn"].var[:, :]), GRID)
+    dx, dy = rho_spacing(pm, pn); nx, ny = size(h)
+    wf(v, w) = (d = joinpath(mean_root, v); joinpath(d, first(filter(x -> occursin(@sprintf("_win%03d_", w), x), readdir(d)))))
+    u2r(a) = (r = similar(a, nx, ny, size(a, 3)); r[1, :, :] .= a[1, :, :]; r[nx, :, :] .= a[end, :, :];
+              r[2:nx-1, :, :] .= 0.5f0 .* (a[1:end-1, :, :] .+ a[2:end, :, :]); r)
+    v2r(a) = (r = similar(a, nx, ny, size(a, 3)); r[:, 1, :] .= a[:, 1, :]; r[:, ny, :] .= a[:, end, :];
+              r[:, 2:ny-1, :] .= 0.5f0 .* (a[:, 1:end-1, :] .+ a[:, 2:end, :]); r)
+    T = fill(NaN, nx, ny, length(windows)); t0 = time()
+    for (k, w) in enumerate(windows)
+        pb = NCDataset(d -> d["p_wave_$band"].var[:, :, 1, :], wf("p_wave_$band", w))                 # bottom rho level
+        pbt, rho0 = NCDataset(d -> (d["p_bt_$band"].var[:, :, :], Float32(d.attrib["rho0"])), wf("p_bt_$band", w))
+        ζ = NCDataset(d -> d[first(filter(x -> startswith(x, "zeta"), keys(d)))].var[:, :, :], wf("zeta_wave_$band", w))
+        pbc = pb .- pbt .+ rho0 * 9.81f0 .* ζ; pb = pbt = ζ = nothing
+        ub = u2r(NCDataset(d -> d["u_bt_$band"].var[:, :, :], wf("u_bt_$band", w)))
+        vb = v2r(NCDataset(d -> d["v_bt_$band"].var[:, :, :], wf("v_bt_$band", w)))
+        ζbar = NCDataset(d -> Float64.(d["zeta_window"].var[:, :, 1]), wf("zeta_window", w))
+        Hx, Hy = grad2d(h .+ ζbar, dx, dy)
+        T[:, :, k] .= .-dropdims(mean(Float64.(pbc) .* (ub .* Hx .+ vb .* Hy); dims = 3); dims = 3)
+        @printf("  TC0 total %s window %d (%.1f min)\n", band, w, (time() - t0) / 60)
+    end
+    mkpath(dirname(fo))
+    NCDataset(fo * ".tmp", "c"; attrib = ["title" => "total barotropic-to-baroclinic conversion -<p_bc(-H) U_bt>.grad H (wave_mean_plotting.jl)",
+                                          "created" => string(now())]) do ds
+        defDim(ds, "xi_rho", size(T, 1)); defDim(ds, "eta_rho", size(T, 2)); defDim(ds, "window", length(windows))
+        defVar(ds, "window", Int32.(collect(windows)), ("window",))
+        defVar(ds, "TC0_total", Float32.(T), ("xi_rho", "eta_rho", "window"); attrib = ["units" => "W m-2"])
+    end
+    mv(fo * ".tmp", fo; force = true)
+    return T
+end
+
+function fig_tc0_maps(band = BAND; mmax = MMAX, nmode = 10)
+    lon, lat, h = NCDataset(g -> (g["lon_rho"][:, :], g["lat_rho"][:, :], g["h"][:, :]), GRID)
+    mk, dA = NCDataset(d -> (d["mask"][:, :] .== 1, Float64.(d["dA"][:, :])), joinpath(mean_root, "mask", "mask_$MASK_TAG.nc"))
+    Tt = tc0_total(band; windows = TWIN)                                                     # (x, y, window)
+    # modal TC[0, n] per window
+    Tn = zeros(size(Tt, 1), size(Tt, 2), nmode, length(TWIN))
+    for (k, w) in enumerate(TWIN)
+        d = joinpath(mean_root, "TC_$band"); f = joinpath(d, first(filter(x -> occursin(@sprintf("_win%03d_", w), x), readdir(d))))
+        Tn[:, :, :, k] .= NCDataset(ds -> Float64.(ds["TC_$band"].var[:, :, 1, 2:nmode+1]), f)
+    end
+    integ(F) = (ok = mk .& .!isnan.(F); sum(F[ok] .* dA[ok]) / 1e9)                         # GW over the mask
+    groups = [("mode 1", 1:1), ("mode 2", 2:2), ("mode 3", 3:3), ("mode 4", 4:4), ("modes 5–$nmode", 5:nmode),
+              ("modes 1–$mmax", 1:mmax), ("modes 1–$nmode", 1:nmode)]
+    G = [[integ(dropdims(sum(Tn[:, :, ns, k]; dims = 3); dims = 3)) for k in eachindex(TWIN)] for (_, ns) in groups]
+    push!(G, [integ(Tt[:, :, k]) for k in eachindex(TWIN)])
+    labs = [first.(groups); "total"]; μ = mean.(G); σ = std.(G); tot = μ[end]
+    println("$band, mask $MASK_TAG, TC0 over the mask, mean of windows $(first(TWIN))-$(last(TWIN)) [GW]")
+    for (l, m, s) in zip(labs, μ, σ); @printf("    %-12s %8.4f ± %.4f  (%5.1f%% of total)\n", l, m, s, 100m / tot); end
+    # maps: time means, sponge grey
+    sp = falses(size(h)); s = Int(MASK_SP); sp[1:s, :] .= true; sp[end-s+1:end, :] .= true; sp[:, 1:s] .= true; sp[:, end-s+1:end] .= true
+    Mt = dropdims(mean(Tt; dims = 3); dims = 3); Mm = dropdims(mean(sum(Tn[:, :, 1:mmax, :]; dims = 3); dims = (3, 4)); dims = (3, 4))
+    lim = round(1e3 * quantile(abs.(filter(!isnan, Mt[mk])), 0.98); sigdigits = 1)
+    fig = Figure(; figkw(24, 9.5)..., backgroundcolor = :white)
+    Label(fig[0, 1:4], "Barotropic-to-baroclinic conversion TC₀, $band, mean of windows $(first(TWIN))–$(last(TWIN))";
+          halign = :left, font = :bold, fontsize = 11)
+    Label(fig[1, 1:4], "(a) −⟨p_bc(−H) U_bt⟩·∇H from the bottom wave pressure;  (b) Σ_{n=1..$mmax} TC[0,n] of the modes;  > 0: baroclinic waves gain\n" *
+          "dashed: mask $MASK_TAG ($MASK_TXT); grey: sponge; contours h = 200, 500, 1000, 3000 m; bars: area integral over the mask (±1 std over windows)";
+          halign = :left, justification = :left, fontsize = 8, color = INK2)
+    hm = nothing
+    for (k, (ttl, F)) in enumerate((("(a) TC₀ total", Mt), ("(b) Σₙ₌₁⁴ TCₙ₀ (modes 1–$mmax)", Mm)))
+        ax = topdown_axis(fig[2, k]; title = ttl, titlealign = :left, titlesize = 10,
+                          xlabel = "Longitude", ylabel = k == 1 ? "Latitude" : "", yticklabelsvisible = k == 1)
+        hm = plot_curvilinear!(ax, lon, lat, ifelse.(sp, NaN, 1e3 .* F); colormap = Reverse(:RdBu), colorrange = (-lim, lim),
+                               nan_color = RGBf(0.86, 0.86, 0.86), highclip = colorant"#67001f", lowclip = colorant"#053061")
+        contour!(ax, lon, lat, h; levels = [200, 500, 1000, 3000], color = (:black, 0.35), linewidth = 0.5)
+        contour!(ax, lon, lat, Float64.(mk); levels = [0.5], color = INK, linewidth = 1.1, linestyle = :dash)
+    end
+    Colorbar(fig[2, 3], hm; label = "mW m⁻²", labelsize = 9, ticklabelsize = 8, width = 8)
+    x = 1:length(labs)
+    col = [i <= 5 ? C_MODE[min(i, 5)] : (i == length(labs) ? colorant"#4d4d4d" : colorant"#f2a600") for i in x]
+    axb = Axis(fig[2, 4]; title = "(c) TC₀ over the mask (GW)", titlealign = :left, titlesize = 10,
+               xticks = (x, replace.(labs, "modes " => "", "mode " => "")), xticklabelsize = 8, xlabel = "mode", xlabelsize = 9,
+               ylabel = "GW", ylabelsize = 9, xgridvisible = false, ygridcolor = (:black, 0.08),
+               leftspinevisible = false, rightspinevisible = false, topspinevisible = false, bottomspinecolor = INK2,
+               ytickcolor = INK2, xticksvisible = false)
+    hlines!(axb, [0]; color = INK, linewidth = 1)
+    barplot!(axb, x, μ; color = col, gap = 0.3, strokewidth = 0)
+    errorbars!(axb, x, μ, σ; color = INK, whiskerwidth = 5, linewidth = 1)
+    for i in x
+        text!(axb, i, μ[i] >= 0 ? μ[i] + σ[i] : μ[i] - σ[i]; text = @sprintf("%.0f%%", 100μ[i] / tot),
+              align = (:center, μ[i] >= 0 ? :bottom : :top), offset = (0, μ[i] >= 0 ? 2 : -2), fontsize = 7.5, color = INK)
+    end
+    lo = minimum(μ .- σ); hi = maximum(μ .+ σ); ylims!(axb, min(lo, 0) - 0.12(hi - lo), hi + 0.12(hi - lo))
+    colsize!(fig.layout, 4, Relative(0.3)); colgap!(fig.layout, 6); colgap!(fig.layout, 3, 22); rowgap!(fig.layout, 2)
+    savefig("tc0_maps_$(band)_$MASK_TAG.png", fig)
+    return fig
+end
+"tcmap" in FIGS && fig_tc0_maps()
