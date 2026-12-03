@@ -21,11 +21,13 @@ his_name(var) = var == "rhoi" ? "rho" : var   # as insitu_rho.jl (needed by wind
 
 const RUN       = get(ENV, "WMF_RUN", "amazon_2700m_cmems_0801")
 const BASE      = "/expanse/lustre/projects/uso102/hchen54/"
-const GRID      = BASE * "input/grid/roms_cmems_grd_2700m.nc"
+const RUN_GRID  = Dict("amazon_2700m_cmems_0801" => (BASE * "input/grid/roms_cmems_grd_2700m.nc", 55),
+                       "design_1124_hycom_detide_2700" => (BASE * "new_design_fix/roms_grd_2700m_1104.nc", 37))   # grid, sponge (mask tag)
+const GRID      = RUN_GRID[RUN][1]
 const DATA      = BASE * "$RUN/after_joint/"
-const MASK      = BASE * "$RUN/meanflowdata/L72h_ov0.00/mask/mask_h200_sp55.nc"
+const MASK      = BASE * "$RUN/meanflowdata/L72h_ov0.00/mask/mask_h200_sp$(RUN_GRID[RUN][2]).nc"
 const fig_dir   = BASE * "figure/$RUN/wave_meanflow"
-const CHECK_DIR = expanduser("~/figure_check")
+const CHECK_DIR = expanduser("~/figure_check/$RUN")
 const LON0      = parse(Float64, get(ENV, "WMF_SSH_LON", "312.35"))
 const LAT0      = parse(Float64, get(ENV, "WMF_SSH_LAT", "3.02"))
 const TWIN      = 2:9                                    # windows of the time mean

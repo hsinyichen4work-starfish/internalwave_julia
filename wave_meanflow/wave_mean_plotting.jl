@@ -1013,3 +1013,56 @@ function fig_budget_bars_windows(band = BAND; mmax = MMAX)
     return fig
 end
 "budgetwin" in FIGS && fig_budget_bars_windows()
+
+# ---------------------------------------------------------------- Fig 14: how much of the baroclinic signal the modes hold
+# From step 9 (<f>_n_<band> files), f = u, v, p, mean of windows TWIN:
+#   original  <f>_bcvar = ⟨∫ f_bc² dz⟩ (all of the baroclinic part, depth-integrated)
+#   mode n    <f>_nvar  = ⟨H f_n²⟩ (mode n's share; ∫ φm φn dz = H δmn, so the modes add up to the original)
+# maps: original, mode 1, Σ modes 1–4, Σ modes 1–10 (log10, one colour scale per field); subtitle: % of the original,
+# area integral over the mask (and the median of the point-wise ratio). -> modesum_<band>_<mask>.png
+function fig_mode_sum(band = BAND; nmode = 10)
+    lon, lat, h = NCDataset(g -> (g["lon_rho"][:, :], g["lat_rho"][:, :], g["h"][:, :]), GRID)
+    mk, dA, sp = NCDataset(d -> (d["mask"][:, :] .== 1, Float64.(d["dA"][:, :]), (d["sponge"][:, :] .== 1) .| (d["edge"][:, :] .== 1)),
+                           joinpath(mean_root, "mask", "mask_$MASK_TAG.nc"))
+    wf(v, w) = (d = joinpath(mean_root, v); joinpath(d, first(filter(x -> occursin(@sprintf("_win%03d_", w), x), readdir(d)))))
+    sets = [("mode 1", 1:1), ("modes 1–4", 1:4), ("modes 1–$nmode", 1:nmode)]
+    fields = [("u", "u (along ξ)", "m³ s⁻²"), ("v", "v (along η)", "m³ s⁻²"), ("p", "p", "Pa² m")]
+    fig = Figure(; figkw(24, 20)..., backgroundcolor = :white)
+    Label(fig[0, 1:5], "Baroclinic signal held by the modes, $band, mean of windows $(first(TWIN))–$(last(TWIN))"; halign = :left, font = :bold, fontsize = 11)
+    Label(fig[1, 1:5], "original: ⟨∫ f_bc² dz⟩ (depth-integrated baroclinic variance);  modes: Σₙ ⟨H fₙ²⟩ (∫φₘφₙ dz = H δₘₙ, so all modes add up to the original)\n" *
+          "% = area integral over the mask ($MASK_TXT) / original;  med = median over the mask of the point-wise ratio\n" *
+          "grey: outside the mask (sponge, shelf, land);  log10 colour scale per row";
+          halign = :left, justification = :left, fontsize = 8, color = INK2)
+    println("$band, mask $MASK_TAG: share of the baroclinic variance (area integral over the mask | median point-wise ratio)")
+    for (r, (f, ttl, unit)) in enumerate(fields)
+        bc = zeros(size(h)); nv = zeros(size(h)..., nmode)
+        for w in TWIN
+            NCDataset(wf("$(f)_n_$band", w)) do d
+                bc .+= Float64.(d["$(f)_bcvar"].var[:, :]) ./ length(TWIN); nv .+= Float64.(d["$(f)_nvar"].var[:, :, 1:nmode]) ./ length(TWIN)
+            end
+        end
+        maps = [("original", bc); [(l, dropdims(sum(nv[:, :, ns]; dims = 3); dims = 3)) for (l, ns) in sets]]
+        ok = mk .& isfinite.(bc) .& (bc .> 0)
+        tot = sum(bc[ok] .* dA[ok])
+        vals = filter(isfinite, log10.(bc[ok]))
+        lo, hi = quantile(vals, 0.02), quantile(vals, 0.995)
+        hm = nothing
+        for (c, (lab, F)) in enumerate(maps)
+            pct = 100 * sum(F[ok] .* dA[ok]) / tot; med = 100 * median(F[ok] ./ bc[ok])
+            sub = c == 1 ? @sprintf("∫ over the mask = %.3g %s m²", tot, unit) : @sprintf("%.1f%% of the original  (med %.0f%%)", pct, med)
+            c > 1 && @printf("  %s %-12s %6.1f%%  | %5.1f%%\n", f, lab, pct, med)
+            ax = topdown_axis(fig[r+1, c]; title = "($(Char('a' + 4(r - 1) + c - 1))) $ttl, $lab", titlealign = :left, titlesize = 9.5,
+                              subtitle = sub, subtitlesize = 8, subtitlecolor = INK2,
+                              xlabel = r == 3 ? "Longitude" : "", ylabel = c == 1 ? "Latitude" : "",
+                              xticklabelsvisible = r == 3, yticklabelsvisible = c == 1, xticklabelsize = 8, yticklabelsize = 8)
+            G = ifelse.(.!mk .| .!isfinite.(F) .| (F .<= 0), NaN, log10.(F))                 # outside the mask grey
+            hm = plot_curvilinear!(ax, lon, lat, G; colormap = :viridis, colorrange = (lo, hi), nan_color = RGBf(0.86, 0.86, 0.86),
+                                   lowclip = :black, highclip = :white)
+        end
+        Colorbar(fig[r+1, 5], hm; label = "log₁₀ $unit", labelsize = 9, ticklabelsize = 8, width = 8)
+    end
+    colgap!(fig.layout, 6); rowgap!(fig.layout, 4)
+    savefig("modesum_$(band)_$MASK_TAG.png", fig)
+    return fig
+end
+"modesum" in FIGS && fig_mode_sum()
