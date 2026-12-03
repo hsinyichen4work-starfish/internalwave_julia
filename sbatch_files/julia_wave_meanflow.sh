@@ -25,5 +25,5 @@ VARS=(zeta ubar vbar u v w temp salt rho rhoi)   # 9 = rhoi: in-situ density (sp
 export WMF_VARS=${VARS[$SLURM_ARRAY_TASK_ID]}
 export WMF_STEPS=${WMF_STEPS:-2,5}
 cd /home/hchen54/internalwave_julia
-mkdir -p log_files
-julia --project=. --heap-size-hint=4G wave_meanflow/wave_mean_flow.jl 2>&1 | tee log_files/wave_meanflow_${WMF_VARS}_steps${WMF_STEPS//,/}.log
+LOGD=log_files/${WMF_RUN:-amazon_2700m_cmems_0801}; mkdir -p $LOGD   # logs per run
+julia --project=. --heap-size-hint=${WMF_HEAP:-4G} wave_meanflow/wave_mean_flow.jl 2>&1 | tee $LOGD/wave_meanflow_${WMF_VARS}_steps${WMF_STEPS//,/}.log

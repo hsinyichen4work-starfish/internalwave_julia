@@ -50,6 +50,10 @@ function all_modes(zr, zw, n2; nmode = 3, N2min = 1e-7)
     nx, ny, nz = size(zr)
     φ = zeros(Float32, nx, ny, nz, nmode); Φ = zeros(Float32, nx, ny, nz + 1, nmode); c = zeros(Float32, nx, ny, nmode)
     for j in 1:ny, i in 1:nx
+        col = view(n2, i, j, 2:nz)
+        if !all(isfinite, col) || !all(isfinite, view(zr, i, j, :))           # land (NaN window means): no modes
+            c[i, j, :] .= NaN32; φ[i, j, :, :] .= NaN32; Φ[i, j, :, :] .= NaN32; continue
+        end
         cc, ph, Ph = column_modes(Float64.(zr[i, j, :]), Float64.(zw[i, j, :]), Float64.(n2[i, j, 2:nz]); nmode, N2min)
         c[i, j, :] .= cc; φ[i, j, :, :] .= ph; Φ[i, j, :, :] .= Ph
     end

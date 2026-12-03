@@ -22,5 +22,5 @@ FIELDS=(u v p); BANDS=(hp28 bp9_15 hp9)
 export WMF_VARS=zeta WMF_STEPS=9
 export WMF_MODAL_FIELDS=${FIELDS[$((SLURM_ARRAY_TASK_ID / 3))]} WMF_MODAL_BANDS=${BANDS[$((SLURM_ARRAY_TASK_ID % 3))]}
 cd /home/hchen54/internalwave_julia
-mkdir -p log_files
-julia --project=. --heap-size-hint=12G wave_meanflow/wave_mean_flow.jl 2>&1 | tee log_files/wave_meanflow_modal_${WMF_MODAL_FIELDS}_${WMF_MODAL_BANDS}_win${WMF_WINDOWS:-all}.log
+LOGD=log_files/${WMF_RUN:-amazon_2700m_cmems_0801}; mkdir -p $LOGD   # logs per run
+julia --project=. --heap-size-hint=${WMF_HEAP:-12G} wave_meanflow/wave_mean_flow.jl 2>&1 | tee $LOGD/wave_meanflow_modal_${WMF_MODAL_FIELDS}_${WMF_MODAL_BANDS}_win${WMF_WINDOWS:-all}.log

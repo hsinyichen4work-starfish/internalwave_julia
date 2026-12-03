@@ -144,7 +144,7 @@ function window_mean(win, data_folder, out_dir; var = win.var, windows = 1:win.n
                 cnt[w] = get(cnt, w, 0) + 1
                 n == last(win.idx[w]) || continue
                 m = Float32.(sums[w] ./ cnt[w])                   # window complete: mean, write, drop
-                land === nothing || for p in land; m[p, ntuple(_ -> Colon(), length(sp) - 2)...] .= NaN32; end
+                land === nothing || for p in land; view(m, p, ntuple(_ -> Colon(), length(sp) - 2)...) .= NaN32; end   # view: also for 2-D (0-dim view)
                 write_window_mean(fnames[w], name, m, dnames, vatt, win, w, cnt[w], t_ref)
                 delete!(sums, w); nwritten += 1
                 verbose && @printf("  %s window %d (%s .. %s, %d records) -> %s, %.1f min\n", var, w, win.t0[w],

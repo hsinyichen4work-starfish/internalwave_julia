@@ -7,6 +7,9 @@ flow from the waves (tidal / internal-wave band).
 Run picked with WMF_RUN (keys of RUNS below); default amazon_2700m_cmems_0801:
   amazon_2700m_cmems_0801   2700 m, CMEMS ini/bry + ERA5 + TPXO10 tides, 55-point sponge, 2022-08-01 -> 11-30
                             378 x 509 rho points, 128 s-levels (theta_s 6, theta_b 3, hc 250)
+  design_1124_hycom_detide_2700   2700 m new design 1104 (526 x 657), HYCOM ini + detided bry, ERA5, TPXO10, rivers;
+                            open W, N, E (south closed), 37-point sponge written as sponge_wrt (meanflowdata/sponge_wrt.nc,
+                            joined from roms_rnd), 2022-08-02 -> 11-30
 
 Input  (run_dir/after_joint, joined files; the per-tile files sit in run_dir itself):
   roms_his.*.nc   hourly snapshots (dt 3600 s), 4 records per file: zeta, ubar, vbar, u, v, w, omega, temp, salt,
@@ -59,7 +62,13 @@ const RUNS = Dict(
     "amazon_2700m_cmems_0801" => (fold = "amazon_2700m_cmems_0801",
                                   grid = BASE * "input/grid/roms_cmems_grd_2700m.nc",
                                   moor = BASE * "input/grid/roms_cmems_grd_2700m_mor_edata.nc",
-                                  frc  = BASE * "input_cmems/frc_era5", frc_prefix = "roms_era5_frc_2700m_"),   # surface forcing (τ for WI)
+                                  frc  = BASE * "input_cmems/frc_era5", frc_prefix = "roms_era5_frc_2700m_",   # surface forcing (τ for WI)
+                                  sponge = 55, sponge_file = nothing),          # fixed 55-point band on all 4 sides
+    "design_1124_hycom_detide_2700" => (fold = "design_1124_hycom_detide_2700",
+                                  grid = BASE * "new_design_fix/roms_grd_2700m_1104.nc",
+                                  moor = BASE * "new_design_fix/roms_grd_2700m_1104_mor_edata.nc",
+                                  frc  = BASE * "new_design_fix/frc_era5", frc_prefix = "roms_era5_frc_2700m_1104_",
+                                  sponge = 37, sponge_file = BASE * "design_1124_hycom_detide_2700/meanflowdata/sponge_wrt.nc"),
 )
 
 const RUN = get(ENV, "WMF_RUN", "amazon_2700m_cmems_0801")
@@ -72,7 +81,7 @@ const grid_file   = cfg.grid                               # model grid (grid_fi
 const moor_file   = cfg.moor                               # mooring locations
 const out_dir     = joinpath(run_dir, "meanflowdata")       # window means (background) of this analysis
 const fig_dir     = BASE * "figure/$RUN/wave_meanflow"     # figures
-const CHECK_DIR   = expanduser("~/figure_check")           # copy of figures for checking; nothing = no copy
+const CHECK_DIR   = expanduser("~/figure_check/$RUN")      # copy of figures for checking; nothing = no copy
 
 # input files and time axis (his only)
 const HIS_PREFIX = "roms_his."   # hourly snapshots: waves + background
@@ -249,10 +258,11 @@ end
 # mean_root/mask/AnRn_area_h200_sp55.nc (<term>_<band>_int [W], _mean [W m-2]; mode_m, mode_n, window). Needs steps 10, 11.
 # terms of steps 12, 13 (term folders not present are skipped); the EC terms come from step 14
 const MASK_TERMS = String.(split(get(ENV, "WMF_MASK_TERMS", "An1,An2,An3,An4,An5,Rn1,Rn2,Rn3,EC1,EC2,EC3,TC"), ","))
-const SPONGE_PTS = parse(Int, get(ENV, "WMF_SPONGE", "55"))
+const SPONGE_PTS = parse(Int, get(ENV, "WMF_SPONGE", string(cfg.sponge)))   # run's sponge width (mask tag h<HMIN>_sp<SPONGE>)
+const SPONGE_FILE = haskey(ENV, "WMF_SPONGE") && ENV["WMF_SPONGE"] != string(cfg.sponge) ? nothing : cfg.sponge_file   # sponge_wrt map, if the run wrote one
 const HMIN_MASK  = parse(Float64, get(ENV, "WMF_HMIN", "200"))
 if 12 in STEPS
-    mask_files = window_mask_terms(win, mean_root; grid_file, sponge = SPONGE_PTS, hmin = HMIN_MASK, nmode = NMODE, terms = MASK_TERMS,
+    mask_files = window_mask_terms(win, mean_root; grid_file, sponge = SPONGE_PTS, sponge_file = SPONGE_FILE, hmin = HMIN_MASK, nmode = NMODE, terms = MASK_TERMS,
                                    bands = [b.name for b in MODAL_BANDS], windows = WINDOWS)
 end
 
