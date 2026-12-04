@@ -19,5 +19,5 @@ export PATH=/home/hchen54/.juliaup/bin${PATH:+:${PATH}}
 BANDS=(hp28 bp9_15 hp9)
 export WMF_VARS=zeta WMF_STEPS=9.5 WMF_MODAL_BANDS=${BANDS[$SLURM_ARRAY_TASK_ID]}
 cd /home/hchen54/internalwave_julia
-mkdir -p log_files
-julia --project=. --heap-size-hint=20G wave_meanflow/wave_mean_flow.jl 2>&1 | tee log_files/wave_meanflow_modecheck_${WMF_MODAL_BANDS}_win${WMF_WINDOWS:-all}.log
+LOGD=log_files/${WMF_RUN:-amazon_2700m_cmems_0801}; mkdir -p $LOGD   # logs per run
+julia --project=. --heap-size-hint=20G wave_meanflow/wave_mean_flow.jl 2>&1 | tee $LOGD/wave_meanflow_modecheck_${WMF_MODAL_BANDS}_win${WMF_WINDOWS:-all}.log

@@ -17,11 +17,11 @@ set -o pipefail
 export PATH=/home/hchen54/.juliaup/bin${PATH:+:${PATH}}
 export WMF_RUN=${WMF_RUN:-amazon_2700m_cmems_0801}
 export WMF_PLOT_BAND=${WMF_PLOT_BAND:-bp9_15} WMF_DECOMP_VARIANTS=${WMF_DECOMP_VARIANTS:-base,anall,keape}
-FIGS=${WMF_PLOT_FIGS:-bar,time,map,matrix,rnmodes,rnmodestime,rn2windows,decomp,barparts,modeamp,budgetbars,budgetwin,tcmap}
+FIGS=${WMF_PLOT_FIGS:-bar,time,map,matrix,rnmodes,rnmodestime,rn2windows,decomp,barparts,modeamp,budgetbars,budgetwin,tcmap,tcmode1,fractab}
 SP=$(ls /expanse/lustre/projects/uso102/hchen54/$WMF_RUN/meanflowdata/L72h_ov0.00/mask/ | grep -oE 'mask_h200_sp[0-9]+' | head -1 | sed 's/mask_h200_//')
 cd /home/hchen54/internalwave_julia
 LOGD=log_files/$WMF_RUN; mkdir -p $LOGD
-for HM in 200 500; do
+for HM in ${WMF_HMINS:-200 500}; do   # WMF_HMINS="0" for other masks
     WMF_PLOT_MASK=h${HM}_${SP} WMF_PLOT_FIGS=$FIGS julia --project=. --heap-size-hint=${WMF_HEAP:-20G} wave_meanflow/wave_mean_plotting.jl 2>&1 \
         | tee $LOGD/wave_meanflow_plot_${WMF_PLOT_BAND}_h${HM}.log || exit 1
 done
