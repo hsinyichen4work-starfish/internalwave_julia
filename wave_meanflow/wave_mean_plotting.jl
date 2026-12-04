@@ -932,11 +932,11 @@ function fig_tc0_maps(band = BAND; mmax = MMAX, nmode = 10)
     fig = Figure(; figkw(24, 9.5)..., backgroundcolor = :white)
     Label(fig[0, 1:4], "Barotropic-to-baroclinic conversion TC₀, $band, mean of windows $(first(TWIN))–$(last(TWIN))";
           halign = :left, font = :bold, fontsize = 11)
-    Label(fig[1, 1:4], "(a) −⟨p_bc(−H) U_bt⟩·∇H from the bottom wave pressure;  (b) Σ_{n=1..$mmax} TC[0,n] of the modes;  > 0: baroclinic waves gain\n" *
+    Label(fig[1, 1:4], "(a) −⟨p_bc(−H) U_bt⟩·∇H from the bottom wave pressure;  (b) Σ_{n=1..$mmax} TC[0,n] of the modes;  TC[m,n] = from mode m into mode n; > 0: baroclinic waves gain\n" *
           "grey: $(s)-pt sponge (masked out); contours h = 200, 500, 1000, 3000 m; bars: area integral over the whole domain outside the sponge, all depths (±1 std over windows)";
           halign = :left, justification = :left, fontsize = 8, color = INK2)
     hm = nothing
-    for (k, (ttl, F)) in enumerate((("(a) TC₀ total", Mt), ("(b) Σₙ₌₁⁴ TCₙ₀ (modes 1–$mmax)", Mm)))
+    for (k, (ttl, F)) in enumerate((("(a) barotropic → baroclinic, total", Mt), ("(b) barotropic → modes 1–$mmax: Σₙ₌₁⁴ TC[0,n]", Mm)))
         ax = topdown_axis(fig[2, k]; title = ttl, titlealign = :left, titlesize = 10,
                           xlabel = "Longitude", ylabel = k == 1 ? "Latitude" : "", yticklabelsvisible = k == 1)
         hm = plot_curvilinear!(ax, lon, lat, ifelse.(sp, NaN, 1e3 .* F); colormap = Reverse(:RdBu), colorrange = (-lim, lim),
@@ -1000,7 +1000,7 @@ function fig_tc_mode1(band = BAND; zoom = nothing, nmode = 10)
     lon, lat, h = NCDataset(g -> (mod.(Float64.(g["lon_rho"][:, :]), 360), Float64.(g["lat_rho"][:, :]), Float64.(g["h"][:, :])), GRID)
     mf = joinpath(mean_root, "mask", "mask_$MASK_TAG.nc")
     sp, dA = NCDataset(d -> ((d["sponge"][:, :] .== 1) .| (d["edge"][:, :] .== 1), Float64.(d["dA"][:, :])), mf); s = Int(MASK_SP)
-    G = zeros(size(h)); S = zeros(size(h))                           # TC[0,1], Σ_{m=2..nmode} TC[m,1]
+    G = zeros(size(h)); S = zeros(size(h))                           # TC[0,1], Σ_{m=2..nmode} TC[1,m]
     for w in TWIN
         d = joinpath(mean_root, "TC_$band"); f = joinpath(d, first(filter(x -> occursin(@sprintf("_win%03d_", w), x), readdir(d))))
         T, U = NCDataset(ds -> (Float64.(ds["TC_$band"].var[:, :, 1, 2]),                     # TC[0,1]
