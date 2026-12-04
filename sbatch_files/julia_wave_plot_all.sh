@@ -17,7 +17,7 @@ set -o pipefail
 export PATH=/home/hchen54/.juliaup/bin${PATH:+:${PATH}}
 export WMF_RUN=${WMF_RUN:-amazon_2700m_cmems_0801}
 export WMF_PLOT_BAND=${WMF_PLOT_BAND:-bp9_15} WMF_DECOMP_VARIANTS=${WMF_DECOMP_VARIANTS:-base,anall,keape}
-FIGS=${WMF_PLOT_FIGS:-bar,time,map,matrix,rnmodes,rnmodestime,rn2windows,decomp,barparts,modeamp,budgetbars,budgetwin,tcmap,tcmode1,fractab}
+FIGS=${WMF_PLOT_FIGS:-bar,time,map,matrix,rnmodes,rnmodestime,rn2windows,decomp,barparts,modeamp,budgetbars,budgetwin,tcmap,tcmode1,tcmode1win,fractab}
 SP=$(ls /expanse/lustre/projects/uso102/hchen54/$WMF_RUN/meanflowdata/L72h_ov0.00/mask/ | grep -oE 'mask_h200_sp[0-9]+' | head -1 | sed 's/mask_h200_//')
 cd /home/hchen54/internalwave_julia
 LOGD=log_files/$WMF_RUN; mkdir -p $LOGD

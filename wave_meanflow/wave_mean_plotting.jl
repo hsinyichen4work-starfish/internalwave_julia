@@ -966,8 +966,8 @@ end
 "tcmap" in FIGS && fig_tc0_maps()
 
 # ---------------------------------------------------------------- Fig 13b: mode-1 generation and scattering maps
-# (a) TC[0,1]: barotropic -> mode 1 (generation);  (b) Σ_{m=2..10} TC[1,m]: mode 1 -> modes 2-10
-# (> 0: modes 2-10 gain from mode 1, = −Σ TC[m,1]). Time mean of windows TWIN, W m-2.
+# TC[m,n] = from mode m into mode n (as the budget). (a) TC[0,1]: barotropic -> mode 1 (generation);
+# (b) Σ_{m=2..10} TC[1,m]: mode 1 -> modes 2-10 (> 0: mode 1 loses, = −Σ TC[m,1]). Time mean of windows TWIN, W m-2.
 # zoom = nothing: full domain (sponge grey, outline of the zoom grid WMF_ZOOM_GRID); zoom = true: limits of that grid's
 # outline, moorings by type. -> tc_mode1_<band>_full.png / tc_mode1_<band>_zoom<tag>.png
 const ZOOM_GRID = get(ENV, "WMF_ZOOM_GRID", BASE * "new_design_fix/roms_grd_900m_1104.nc")
@@ -1031,12 +1031,12 @@ function fig_tc_mode1(band = BAND; zoom = nothing, nmode = 10)
     fig = Figure(; figkw(zoom === nothing ? 19 : 17, zoom === nothing ? 10 : 10.5)..., backgroundcolor = :white)
     Label(fig[0, 1:3], "Mode-1 generation and topographic scattering, $band, mean of windows $(first(TWIN))–$(last(TWIN))";
           halign = :left, font = :bold, fontsize = 11)
-    Label(fig[1, 1:3], "(a) > 0: mode 1 gains from the barotropic tide;  (b) > 0: modes 2–10 gain from mode 1 (= −Σ TCₘ₁)\n" *
+    Label(fig[1, 1:3], "TC[m,n] = from mode m into mode n.  (a) red: mode 1 gains from the barotropic tide\n(b) red: mode 1 loses to modes 2–10, blue: mode 1 gains from them\n" *
           "GW: area integral $where_; " * (zoom === nothing ? "grey: $(s)-pt sponge; black box: $ztag grid; " : "") * "\ncontours h = 200, 500, 1000, 3000 m (grey), 3500 m (green: the rise)";
           halign = :left, justification = :left, fontsize = 8, color = INK2)
     hm = nothing
-    for (k, (ttl, F, v)) in enumerate((("(a) TC₀₁: barotropic → mode 1", G, gi),
-                                       ("(b) Σₘ₌₂¹⁰ TC₁ₘ: mode 1 → modes 2–10", S, si)))
+    for (k, (ttl, F, v)) in enumerate((("(a) barotropic → mode 1: TC[0,1]", G, gi),
+                                       ("(b) mode 1 → modes 2–10: Σₘ₌₂¹⁰ TC[1,m]", S, si)))
         ax = topdown_axis(fig[2, k]; title = ttl * @sprintf("\n%.2f GW", v), titlealign = :left, titlesize = 10,
                           xlabel = "Longitude", ylabel = k == 1 ? "Latitude" : "", yticklabelsvisible = k == 1)
         hm = plot_curvilinear!(ax, lon, lat, ifelse.(sp, NaN, 1e3 .* F); colormap = Reverse(:RdBu), colorrange = (-lim, lim),
@@ -1061,6 +1061,68 @@ end
 if "tcmode1" in FIGS
     fig_tc_mode1()
     fig_tc_mode1(; zoom = true)
+end
+
+# ---------------------------------------------------------------- Fig 13c: Fig 13b per window, one figure per term
+# panels = windows TWIN (2 x 4), same colour range ±WMF_TCM1_LIM; titles: window dates (72-h windows) and the
+# area integral (as Fig 13b). -> tc_mode1_windows_<TC01|TC1m>_<band>_<full|zoom<tag>>.png
+function fig_tc_mode1_windows(band = BAND; zoom = nothing, nmode = 10)
+    lon, lat, h = NCDataset(g -> (mod.(Float64.(g["lon_rho"][:, :]), 360), Float64.(g["lat_rho"][:, :]), Float64.(g["h"][:, :])), GRID)
+    sp, dA = NCDataset(d -> ((d["sponge"][:, :] .== 1) .| (d["edge"][:, :] .== 1), Float64.(d["dA"][:, :])),
+                       joinpath(mean_root, "mask", "mask_$MASK_TAG.nc")); s = Int(MASK_SP)
+    nw = length(TWIN); G = zeros(size(h)..., nw); S = zeros(size(h)..., nw); t0 = DateTime[]
+    for (k, w) in enumerate(TWIN)
+        d = joinpath(mean_root, "TC_$band"); fn = first(filter(x -> occursin(@sprintf("_win%03d_", w), x), readdir(d)))
+        push!(t0, DateTime(match(r"_(\d{8}T\d{2})\.nc$", fn)[1], dateformat"yyyymmddTHH"))
+        G[:, :, k], S[:, :, k] = NCDataset(ds -> (Float64.(ds["TC_$band"].var[:, :, 1, 2]),
+                                                  dropdims(sum(Float64.(ds["TC_$band"].var[:, :, 2, 3:nmode+1]); dims = 3); dims = 3)), joinpath(d, fn))
+    end
+    bx, by = grid_outline(ZOOM_GRID); ztag = replace(splitext(basename(ZOOM_GRID))[1], "roms_grd_" => "")
+    rg = zoom === nothing ? .!sp :
+         (bb = (minimum(bx) - 0.5, maximum(bx) + 0.5, minimum(by) - 0.5, maximum(by) + 0.5);
+          [!sp[i] && bb[1] <= lon[i] <= bb[2] && bb[3] <= lat[i] <= bb[4] && inpoly(lon[i], lat[i], bx, by) for i in CartesianIndices(lon)])
+    integ(F) = (ok = rg .& isfinite.(F); sum(F[ok] .* dA[ok]) / 1e9)
+    where_ = zoom === nothing ? "outside the $(s)-pt sponge" : "inside the $ztag grid (black box)"
+    lim = parse(Float64, get(ENV, "WMF_TCM1_LIM", "25"))
+    for (tag, ttl, sgn, F) in (("TC01", "Mode-1 generation, barotropic → mode 1: TC[0,1]", "TC[m,n] = from mode m into mode n; red: mode 1 gains from the barotropic tide", G),
+                               ("TC1m", "Mode-1 topographic scattering, mode 1 → modes 2–10: Σₘ₌₂¹⁰ TC[1,m]", "TC[m,n] = from mode m into mode n; red: mode 1 loses to modes 2–10, blue: mode 1 gains from them", S))
+        V = [integ(F[:, :, k]) for k in 1:nw]
+        @printf("%s %s per window, %s [GW]: %s  (mean %.3f)\n", band, tag, where_, join([@sprintf("%.2f", v) for v in V], " "), mean(V))
+        fig = Figure(; figkw(zoom === nothing ? 22 : 21, zoom === nothing ? 14 : 14.5)..., backgroundcolor = :white)
+        Label(fig[0, 1:5], "$ttl, $band, windows $(first(TWIN))–$(last(TWIN))"; halign = :left, font = :bold, fontsize = 11)
+        Label(fig[1, 1:5], "$sgn\nGW: area integral $where_ (mean of windows $(@sprintf("%.2f", mean(V))) GW)\n" *
+              (zoom === nothing ? "grey: $(s)-pt sponge; black box: $ztag grid; " : "") * "contours h = 200, 500, 1000, 3000 m (grey), 3500 m (green: the rise)";
+              halign = :left, justification = :left, fontsize = 8, color = INK2)
+        hm = nothing
+        for k in 1:nw
+            r, c = fldmod1(k, 4)
+            ax = topdown_axis(fig[1 + r, c]; title = @sprintf("win %d: %s – %s\n%.2f GW", TWIN[k], Dates.format(t0[k], "mm-dd"),
+                              Dates.format(t0[k] + Hour(72), "mm-dd"), V[k]), titlealign = :left, titlesize = 9,
+                              xlabel = r == 2 ? "Longitude" : "", ylabel = c == 1 ? "Latitude" : "",
+                              xticklabelsvisible = r == 2, yticklabelsvisible = c == 1, xticklabelsize = 8, yticklabelsize = 8,
+                              xlabelsize = 9, ylabelsize = 9)
+            hm = plot_curvilinear!(ax, lon, lat, ifelse.(sp, NaN, 1e3 .* F[:, :, k]); colormap = Reverse(:RdBu), colorrange = (-lim, lim),
+                                   nan_color = RGBf(0.86, 0.86, 0.86), highclip = colorant"#67001f", lowclip = colorant"#053061")
+            contour!(ax, lon, lat, h; levels = [200, 500, 1000, 3000], color = (:black, 0.35), linewidth = 0.4)
+            contour!(ax, lon, lat, h; levels = [3500], color = colorant"#00a651", linewidth = 0.5)
+            lines!(ax, bx, by; color = :black, linewidth = 1)
+            if zoom === nothing
+                add_moorings!(ax; ms = 2.5, alpha = 0.5)
+            else
+                add_moorings_typed!(ax)
+                limits!(ax, minimum(bx) - 0.1, maximum(bx) + 0.1, minimum(by) - 0.1, maximum(by) + 0.1)
+                k == nw && axislegend(ax; position = :rb, framevisible = true, labelsize = 7, patchsize = (6, 6),
+                                      rowgap = 0, padding = (3, 3, 1, 1), backgroundcolor = (:white, 0.85))
+            end
+        end
+        Colorbar(fig[2:3, 5], hm; label = "mW m⁻²", labelsize = 9, ticklabelsize = 8, width = 8)
+        colgap!(fig.layout, 6); rowgap!(fig.layout, 4)
+        savefig("tc_mode1_windows_$(tag)_$(band)_" * (zoom === nothing ? "full" : "zoom$ztag") * ".png", fig)
+    end
+end
+if "tcmode1win" in FIGS
+    fig_tc_mode1_windows()
+    fig_tc_mode1_windows(; zoom = true)
 end
 
 # ---------------------------------------------------------------- Fig 12b: the modes 1-4 budget, one panel per window
