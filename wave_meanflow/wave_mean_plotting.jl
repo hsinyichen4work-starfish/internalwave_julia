@@ -100,6 +100,42 @@ function term_integrals(band; mmax = MMAX, windows = TWIN, mask_tag = MASK_TAG)
     end
 end
 
+# summed advection and production into mode n, over ALL source modes m = 0..10, per window [W]:
+#   A[n+1, w] = Σ_m (An1 + An2 + An3 + An4 + An5)[m, n],   R[n+1, w] = Σ_m (Rn1 + Rn2 + Rn3)[m, n]
+# e.g. A1 = sum(An1[:,2] .+ An2[:,2] .+ ... .+ An5[:,2]) (column n = 1 = index 2). mmax < 10 restricts the sum to m ≤ mmax
+# (the budget uses m ≤ 4). Returns A, R (n = 0..10, window) and the window numbers.
+function adv_prod_sums(band = BAND; mask_tag = MASK_TAG, windows = TWIN, mmax = 10)
+    NCDataset(joinpath(mean_root, "mask", "AnRn_area_$mask_tag.nc")) do d
+        wk = Int.(d["window"][:]); iw = [findfirst(==(w), wk) for w in windows]
+        colsum(ts) = sum(dropdims(sum(d["$(t)_$(band)_int"][1:mmax+1, :, iw]; dims = 1); dims = 1) for t in ts)   # (n, window)
+        colsum(["An1", "An2", "An3", "An4", "An5"]), colsum(["Rn1", "Rn2", "Rn3"]), windows
+    end
+end
+function write_adv_prod_table(band = BAND; mask_tag = MASK_TAG)
+    A, R, W = adv_prod_sums(band; mask_tag); A4, R4, _ = adv_prod_sums(band; mask_tag, mmax = MMAX)
+    name = "adv_prod_sums_$(band)_$(mask_tag).txt"; fo = joinpath(fig_dir, name)
+    open(fo, "w") do io
+        println(io, "# $RUN, band $band, mask $mask_tag, windows $(first(W))-$(last(W)); area integrals [GW]")
+        println(io, "# A_n = Σ_m (An1+An2+An3+An4+An5)[m,n] (advection),  R_n = Σ_m (Rn1+Rn2+Rn3)[m,n] (production);  > 0: mode n gains")
+        println(io, "# m = 0..10 (all modes); A_n(m≤$MMAX), R_n(m≤$MMAX): the budget's sum. Mean ± std over windows.")
+        @printf(io, "# %-4s %18s %18s %18s %14s %14s\n", "n", "A_n", "R_n", "A_n + R_n", "A_n(m≤$MMAX)", "R_n(m≤$MMAX)")
+        for n in 0:size(A, 1)-1
+            a = A[n+1, :] ./ 1e9; r = R[n+1, :] ./ 1e9
+            @printf(io, "  %-4d %9.4f ± %6.4f %9.4f ± %6.4f %9.4f ± %6.4f %14.4f %14.4f\n", n, mean(a), std(a), mean(r), std(r),
+                    mean(a .+ r), std(a .+ r), mean(A4[n+1, :]) / 1e9, mean(R4[n+1, :]) / 1e9)
+        end
+        @printf(io, "  %-4s %9.4f %18.4f\n", "Σ1-$MMAX", mean(sum(A[2:MMAX+1, :]; dims = 1)) / 1e9, mean(sum(R[2:MMAX+1, :]; dims = 1)) / 1e9)
+        println(io, "\n# per window [GW]")
+        @printf(io, "# %-4s %s\n", "n", join([@sprintf("%9s", "A w$w") for w in W]) * join([@sprintf("%9s", "R w$w") for w in W]))
+        for n in 0:size(A, 1)-1
+            @printf(io, "  %-4d %s\n", n, join([@sprintf("%9.4f", v / 1e9) for v in A[n+1, :]]) * join([@sprintf("%9.4f", v / 1e9) for v in R[n+1, :]]))
+        end
+    end
+    CHECK_DIR === nothing || cp(fo, joinpath(CHECK_DIR, name); force = true)
+    print(read(fo, String)); println("saved $fo")
+end
+"anrnsum" in FIGS && write_adv_prod_table()
+
 # ---------------------------------------------------------------- Fig 1: bar chart of the eight terms
 function fig_bar_terms(band = BAND; mmax = MMAX)
     I, Akept, _ = term_integrals(band; mmax)
@@ -1016,51 +1052,96 @@ function fig_tc_mode1(band = BAND; zoom = nothing, nmode = 10)
     ok = isfinite.(S) .& isfinite.(Sr)
     @printf("antisymmetry check: max|Σ TC[1,m] + Σ TC[m,1]| = %.2e, max|Σ TC[1,m]| = %.2e W m-2\n",
             maximum(abs.(S[ok] .+ Sr[ok])), maximum(abs.(S[ok])))
+    S1 = "TC[m,n] = from mode m into mode n.  (a) red: mode 1 gains from the barotropic tide\n(b) red: mode 1 loses to modes 2–10, blue: mode 1 gains from them"
+    gi, si = draw_pair_maps([("(a) barotropic → mode 1: TC[0,1]", G), ("(b) mode 1 → modes 2–10: Σₘ₌₂¹⁰ TC[1,m]", S)],
+                            "Mode-1 generation and topographic scattering, $band, mean of windows $(first(TWIN))–$(last(TWIN))", S1,
+                            "tc_mode1_$(band)"; zoom, lim = parse(Float64, get(ENV, "WMF_TCM1_LIM", "25")))
+    @printf("%s mode 1: TC[0,1] %.3f GW, Σ_{m=2..%d} TC[1,m] %.3f GW\n", band, gi, nmode, si)
+end
+
+# two maps (time-mean fields, W m-2) side by side with one colour bar (± lim mW m-2), as Fig 13b. zoom = nothing: full
+# domain, sponge grey, outline of ZOOM_GRID; zoom = true: limits of the ZOOM_GRID outline, moorings by type.
+# Area integrals (GW) outside the sponge / inside the ZOOM_GRID outline go into the panel titles and are returned.
+# -> <fname>_full.png / <fname>_zoom<tag>.png
+function draw_pair_maps(panels, title, sub, fname; zoom = nothing, lim = 25, use_mask = false)
+    lon, lat, h = NCDataset(g -> (mod.(Float64.(g["lon_rho"][:, :]), 360), Float64.(g["lat_rho"][:, :]), Float64.(g["h"][:, :])), GRID)
+    sp, dA = NCDataset(d -> ((d["sponge"][:, :] .== 1) .| (d["edge"][:, :] .== 1), Float64.(d["dA"][:, :])),
+                       joinpath(mean_root, "mask", "mask_$MASK_TAG.nc")); s = Int(MASK_SP)
+    use_mask && (sp = NCDataset(d -> d["mask"][:, :] .!= 1, joinpath(mean_root, "mask", "mask_$MASK_TAG.nc")))   # grey + left out: outside the mask
     bx, by = grid_outline(ZOOM_GRID); ztag = replace(splitext(basename(ZOOM_GRID))[1], "roms_grd_" => "")
-    rg = if zoom === nothing
-        .!sp
-    else
-        bb = (minimum(bx) - 0.5, maximum(bx) + 0.5, minimum(by) - 0.5, maximum(by) + 0.5)
-        [!sp[i] && bb[1] <= lon[i] <= bb[2] && bb[3] <= lat[i] <= bb[4] && inpoly(lon[i], lat[i], bx, by) for i in CartesianIndices(lon)]
-    end
+    rg = zoom === nothing ? .!sp :
+         (bb = (minimum(bx) - 0.5, maximum(bx) + 0.5, minimum(by) - 0.5, maximum(by) + 0.5);
+          [!sp[i] && bb[1] <= lon[i] <= bb[2] && bb[3] <= lat[i] <= bb[4] && inpoly(lon[i], lat[i], bx, by) for i in CartesianIndices(lon)])
     integ(F) = (ok = rg .& isfinite.(F); sum(F[ok] .* dA[ok]) / 1e9)
-    gi, si = integ(G), integ(S)
-    where_ = zoom === nothing ? "outside the $(s)-pt sponge" : "inside the $ztag grid (black box)"
-    @printf("%s mode 1, %s: TC[0,1] %.3f GW, Σ_{m=2..%d} TC[1,m] %.3f GW\n", band, where_, gi, nmode, si)
-    lim = parse(Float64, get(ENV, "WMF_TCM1_LIM", "25"))                                      # colour range ± lim mW m-2
+    V = [integ(F) for (_, F) in panels]
+    where_ = (use_mask ? "over the mask ($MASK_TXT)" : zoom === nothing ? "outside the $(s)-pt sponge" : "") *
+             (zoom === nothing ? "" : (use_mask ? " " : "") * "inside the $ztag grid (black box)")
+    grey = use_mask ? "grey: outside the mask" : "grey: $(s)-pt sponge"
     fig = Figure(; figkw(zoom === nothing ? 19 : 17, zoom === nothing ? 10 : 10.5)..., backgroundcolor = :white)
-    Label(fig[0, 1:3], "Mode-1 generation and topographic scattering, $band, mean of windows $(first(TWIN))–$(last(TWIN))";
-          halign = :left, font = :bold, fontsize = 11)
-    Label(fig[1, 1:3], "TC[m,n] = from mode m into mode n.  (a) red: mode 1 gains from the barotropic tide\n(b) red: mode 1 loses to modes 2–10, blue: mode 1 gains from them\n" *
-          "GW: area integral $where_; " * (zoom === nothing ? "grey: $(s)-pt sponge; black box: $ztag grid; " : "") * "\ncontours h = 200, 500, 1000, 3000 m (grey), 3500 m (green: the rise)";
+    Label(fig[0, 1:3], title; halign = :left, font = :bold, fontsize = 11)
+    Label(fig[1, 1:3], sub * "\nGW: area integral $where_\n" * (zoom === nothing ? "$grey; black box: $ztag grid; " : use_mask ? "$grey; " : "") *
+          "contours h = 200, 500, 1000, 3000 m" * (zoom === nothing ? "" : " (grey), 3500 m (green: the rise)");
           halign = :left, justification = :left, fontsize = 8, color = INK2)
     hm = nothing
-    for (k, (ttl, F, v)) in enumerate((("(a) barotropic → mode 1: TC[0,1]", G, gi),
-                                       ("(b) mode 1 → modes 2–10: Σₘ₌₂¹⁰ TC[1,m]", S, si)))
-        ax = topdown_axis(fig[2, k]; title = ttl * @sprintf("\n%.2f GW", v), titlealign = :left, titlesize = 10,
+    for (k, (ttl, F)) in enumerate(panels)
+        ax = topdown_axis(fig[2, k]; title = ttl * @sprintf("\n%.2f GW", V[k]), titlealign = :left, titlesize = 10,
                           xlabel = "Longitude", ylabel = k == 1 ? "Latitude" : "", yticklabelsvisible = k == 1)
         hm = plot_curvilinear!(ax, lon, lat, ifelse.(sp, NaN, 1e3 .* F); colormap = Reverse(:RdBu), colorrange = (-lim, lim),
                                nan_color = RGBf(0.86, 0.86, 0.86), highclip = colorant"#67001f", lowclip = colorant"#053061")
         contour!(ax, lon, lat, h; levels = [200, 500, 1000, 3000], color = (:black, 0.35), linewidth = 0.5)
-        contour!(ax, lon, lat, h; levels = [3500], color = colorant"#00a651", linewidth = 0.6)    # the rise
+        zoom === nothing || contour!(ax, lon, lat, h; levels = [3500], color = colorant"#00a651", linewidth = 0.6)    # the rise
         lines!(ax, bx, by; color = :black, linewidth = 1.2)
         if zoom === nothing
             add_moorings!(ax; ms = 3, alpha = 0.5)
         else
             add_moorings_typed!(ax)
             limits!(ax, minimum(bx) - 0.1, maximum(bx) + 0.1, minimum(by) - 0.1, maximum(by) + 0.1)
-            k == 2 && axislegend(ax; position = :rb, framevisible = true, labelsize = 8, patchsize = (8, 8),
-                                 rowgap = 0, padding = (4, 4, 2, 2), backgroundcolor = (:white, 0.85))
+            k == length(panels) && axislegend(ax; position = :rb, framevisible = true, labelsize = 8, patchsize = (8, 8),
+                                              rowgap = 0, padding = (4, 4, 2, 2), backgroundcolor = (:white, 0.85))
         end
     end
-    Colorbar(fig[2, 3], hm; label = "mW m⁻²", labelsize = 9, ticklabelsize = 8, width = 8)
+    Colorbar(fig[2, length(panels) + 1], hm; label = "mW m⁻²", labelsize = 9, ticklabelsize = 8, width = 8)
     colgap!(fig.layout, 8); rowgap!(fig.layout, 2)
-    savefig(zoom === nothing ? "tc_mode1_$(band)_full.png" : "tc_mode1_$(band)_zoom$(ztag).png", fig)
-    return fig
+    savefig(fname * (zoom === nothing ? "_full.png" : "_zoom$(ztag).png"), fig)
+    return V
 end
 if "tcmode1" in FIGS
     fig_tc_mode1()
     fig_tc_mode1(; zoom = true)
+end
+
+# ---------------------------------------------------------------- Fig 13d: summed advection and production maps of mode n
+# (a) A_n = Σ_{m=0..10} (An1+An2+An3+An4+An5)[m,n],  (b) R_n = Σ_{m=0..10} (Rn1+Rn2+Rn3)[m,n]  (as adv_prod_sums), time mean
+# of windows TWIN; > 0: mode n gains. Colour range ±WMF_ANRN_LIM mW m-2 (default: 98th percentile of |A_n|, |R_n| over
+# the mask). Shown and integrated over the analysis mask only (on the shelf the terms blow up).
+# -> anrn_mode<n>_<band>_<mask>_full.png / _zoom<tag>.png
+function anrn_map(band, ts, n; windows = TWIN)
+    F = nothing
+    for w in windows, t in ts
+        d = joinpath(mean_root, "$(t)_$band"); f = joinpath(d, first(filter(x -> occursin(@sprintf("_win%03d_", w), x), readdir(d))))
+        X = NCDataset(ds -> dropdims(sum(Float64.(ds["$(t)_$band"].var[:, :, :, n+1]); dims = 3); dims = 3), f)   # Σ_m [m, n]
+        F === nothing ? (F = X ./ length(windows)) : (F .+= X ./ length(windows))
+    end
+    F
+end
+function fig_anrn_maps(band = BAND; n = 1)
+    A = anrn_map(band, ["An1", "An2", "An3", "An4", "An5"], n); R = anrn_map(band, ["Rn1", "Rn2", "Rn3"], n)
+    mk = NCDataset(d -> d["mask"][:, :] .== 1, joinpath(mean_root, "mask", "mask_$MASK_TAG.nc"))
+    lim = haskey(ENV, "WMF_ANRN_LIM") ? parse(Float64, ENV["WMF_ANRN_LIM"]) :
+          round(1e3 * quantile(abs.(filter(isfinite, [A[mk]; R[mk]])), 0.98); sigdigits = 1)
+    for zoom in (nothing, true)
+    V = draw_pair_maps([("(a) advection A$n = Σₘ An[m,$n]", A), ("(b) production R$n = Σₘ Rn[m,$n]", R)],
+                       "Mode-$n advection and production, $band, mean of windows $(first(TWIN))–$(last(TWIN))",
+                       "An = An1+An2+An3+An4+An5, Rn = Rn1+Rn2+Rn3, summed over all source modes m = 0–10 into mode $n\nred: mode $n gains, blue: mode $n loses",
+                       "anrn_mode$(n)_$(band)_$(MASK_TAG)"; zoom, lim, use_mask = true)
+    @printf("%s mode %d, %s: A %.3f GW, R %.3f GW (colour ±%g mW m-2)\n", band, n, zoom === nothing ? "full" : "zoom", V..., lim)
+    GC.gc()
+    end
+end
+if "anrnmap" in FIGS
+    for n in parse.(Int, split(get(ENV, "WMF_ANRN_MODES", "1"), ","))
+        fig_anrn_maps(; n)
+    end
 end
 
 # ---------------------------------------------------------------- Fig 13c: Fig 13b per window, one figure per term
@@ -1091,7 +1172,7 @@ function fig_tc_mode1_windows(band = BAND; zoom = nothing, nmode = 10)
         fig = Figure(; figkw(zoom === nothing ? 22 : 21, zoom === nothing ? 14 : 14.5)..., backgroundcolor = :white)
         Label(fig[0, 1:5], "$ttl, $band, windows $(first(TWIN))–$(last(TWIN))"; halign = :left, font = :bold, fontsize = 11)
         Label(fig[1, 1:5], "$sgn\nGW: area integral $where_ (mean of windows $(@sprintf("%.2f", mean(V))) GW)\n" *
-              (zoom === nothing ? "grey: $(s)-pt sponge; black box: $ztag grid; " : "") * "contours h = 200, 500, 1000, 3000 m (grey), 3500 m (green: the rise)";
+              (zoom === nothing ? "grey: $(s)-pt sponge; black box: $ztag grid; " : "") * "contours h = 200, 500, 1000, 3000 m" * (zoom === nothing ? "" : " (grey), 3500 m (green: the rise)");
               halign = :left, justification = :left, fontsize = 8, color = INK2)
         hm = nothing
         for k in 1:nw
@@ -1104,7 +1185,7 @@ function fig_tc_mode1_windows(band = BAND; zoom = nothing, nmode = 10)
             hm = plot_curvilinear!(ax, lon, lat, ifelse.(sp, NaN, 1e3 .* F[:, :, k]); colormap = Reverse(:RdBu), colorrange = (-lim, lim),
                                    nan_color = RGBf(0.86, 0.86, 0.86), highclip = colorant"#67001f", lowclip = colorant"#053061")
             contour!(ax, lon, lat, h; levels = [200, 500, 1000, 3000], color = (:black, 0.35), linewidth = 0.4)
-            contour!(ax, lon, lat, h; levels = [3500], color = colorant"#00a651", linewidth = 0.5)
+            zoom === nothing || contour!(ax, lon, lat, h; levels = [3500], color = colorant"#00a651", linewidth = 0.5)
             lines!(ax, bx, by; color = :black, linewidth = 1)
             if zoom === nothing
                 add_moorings!(ax; ms = 2.5, alpha = 0.5)
