@@ -169,4 +169,4 @@ function main(band = BAND)
     end
     CHECK_DIR === nothing || cp(joinpath(fig_dir, "fft_mode1_$(band)_peaks.txt"), joinpath(CHECK_DIR, "fft_mode1_$(band)_peaks.txt"); force = true)
 end
-main()
+abspath(PROGRAM_FILE) == (@__FILE__) && main()
