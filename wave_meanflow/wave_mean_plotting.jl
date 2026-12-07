@@ -1202,6 +1202,53 @@ if "anrnparts" in FIGS
     end
 end
 
+# ---------------------------------------------------------------- Fig 13f: mode-n budget maps (as Fig. 6 of the paper)
+# dE_n/dt = −∇·F_n + A_n + R_n + EC_n + WI_n + D_n (Fns.jl), every term Σ_{m=0..10} X[m,n], > 0: mode n gains.
+# (a) −∇·F_n  (b) TC[0,n]  (c) Σ_{m≥1, m≠n} TC[m,n] (= −Σ TC[n,m])  (d) A_n + R_n
+# (e) all sources = A_n + R_n + Σ_m TC[m,n] + Σ_m (EC1+EC2+EC3)[m,n] + WI_n   (f) D_n = dE_n/dt + ∇·F_n − (e)
+# time mean of windows TWIN, shown and integrated over the mask. -> budget_maps_mode<n>_<band>_<mask>_full.png / _zoom<tag>.png
+function flux_map(band, var, n; windows = TWIN)
+    F = nothing
+    for w in windows
+        d = joinpath(mean_root, "flux_$band"); f = joinpath(d, first(filter(x -> occursin(@sprintf("_win%03d_", w), x), readdir(d))))
+        X = NCDataset(ds -> Float64.(ds[var].var[:, :, n+1]), f)
+        F === nothing ? (F = X ./ length(windows)) : (F .+= X ./ length(windows))
+    end
+    F
+end
+function fig_budget_maps(band = BAND; n = 1)
+    mdivF = .-flux_map(band, "divF", n); dEdt = flux_map(band, "dEdt", n); WI = flux_map(band, "WI", n)
+    AR = anrn_map(band, ["An1", "An2", "An3", "An4", "An5", "Rn1", "Rn2", "Rn3"], n); GC.gc()
+    TCall = anrn_map(band, ["TC"], n); EC = anrn_map(band, ["EC1", "EC2", "EC3"], n); GC.gc()
+    G = zeros(size(TCall))                                            # TC[0,n]
+    for w in TWIN
+        d = joinpath(mean_root, "TC_$band"); f = joinpath(d, first(filter(x -> occursin(@sprintf("_win%03d_", w), x), readdir(d))))
+        G .+= NCDataset(ds -> Float64.(ds["TC_$band"].var[:, :, 1, n+1]), f) ./ length(TWIN)
+    end
+    S = TCall .- G                                                    # Σ_{m≥1} TC[m,n] (TC[n,n] = 0)
+    src = AR .+ TCall .+ EC .+ ifelse.(isnan.(WI), 0.0, WI)
+    D = dEdt .- mdivF .- src
+    lim = parse(Float64, get(ENV, "WMF_BUDMAP_LIM", "25"))
+    panels = [("(a) flux convergence −∇·F$n", mdivF), ("(b) generation TC[0,$n]", G),
+              ("(c) scattering Σₘ₌₁¹⁰ TC[m,$n]", S), ("(d) mean flow A$n + R$n", AR),
+              ("(e) all sources", src), ("(f) residual D$n", D)]
+    for zoom in (nothing, true)
+        V = draw_pair_maps(panels, "Mode-$n energy budget, $band, mean of windows $(first(TWIN))–$(last(TWIN))",
+                           "dE$n/dt = −∇·F$n + A$n + R$n + Σₘ TC[m,$n] + EC + WI + D$n;  all terms Σ over m = 0–10;  TC[m,n] = from mode m into mode n\n" *
+                           "red: mode $n gains, blue: mode $n loses (D < 0: dissipation);  EC = Σₘ (EC1+EC2+EC3)[m,$n] (three-way), WI: wind work\n" *
+                           "(b) barotropic → mode $n;  (c) modes 1–10 → mode $n;  (e) all sources = A$n + R$n + Σₘ₌₀¹⁰ TC[m,$n] + EC + WI\n(f) D$n = dE$n/dt + ∇·F$n − (e): dissipation + unresolved transfers + errors;  (e) ≈ −(a) where dE/dt and D are small",
+                           "budget_maps_mode$(n)_$(band)_$(MASK_TAG)"; zoom, lim, use_mask = true, ncol = 3)
+        @printf("%s mode %d, %s [GW]: -divF %.3f  TC0 %.3f  scat %.3f  A+R %.3f  sources %.3f  D %.3f\n", band, n,
+                zoom === nothing ? "full" : "zoom", V...)
+        GC.gc()
+    end
+    mk = NCDataset(d -> d["mask"][:, :] .== 1, joinpath(mean_root, "mask", "mask_$MASK_TAG.nc"))
+    dA = NCDataset(d -> Float64.(d["dA"][:, :]), joinpath(mean_root, "mask", "mask_$MASK_TAG.nc"))
+    ig(F) = (ok = mk .& isfinite.(F); sum(F[ok] .* dA[ok]) / 1e9)
+    @printf("  over the mask: dE/dt %.3f  EC %.3f  WI %.4f  TC all %.3f GW\n", ig(dEdt), ig(EC), ig(WI), ig(TCall))
+end
+"budgetmap" in FIGS && foreach(n -> fig_budget_maps(; n), parse.(Int, split(get(ENV, "WMF_ANRN_MODES", "1"), ",")))
+
 # ---------------------------------------------------------------- Fig 13c: Fig 13b per window, one figure per term
 # panels = windows TWIN (2 x 4), same colour range ±WMF_TCM1_LIM; titles: window dates (72-h windows) and the
 # area integral (as Fig 13b). -> tc_mode1_windows_<TC01|TC1m>_<band>_<full|zoom<tag>>.png
