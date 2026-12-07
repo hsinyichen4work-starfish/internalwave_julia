@@ -1160,7 +1160,8 @@ function anrn_parts_map(band, ts, n; windows = TWIN)
         self = col[:, :, n+1]
         sym = dropdims(sum(col[:, :, o] .+ row[:, :, o]; dims = 3); dims = 3) ./ 2
         anti = dropdims(sum(col[:, :, o] .- row[:, :, o]; dims = 3); dims = 3) ./ 2
-        X = (self, sym, anti) ./ length(windows)
+        anti0 = n == 0 ? zero(self) : (col[:, :, 1] .- row[:, :, 1]) ./ 2   # m = 0 part of anti (barotropic ↔ mode n)
+        X = (self, sym, anti, anti0) ./ length(windows)
         P === nothing ? (P = collect(X)) : (P .= P .+ collect(X))
     end
     P
@@ -1183,7 +1184,11 @@ function fig_anrn_parts(band = BAND; n = 1)
                 ("selfsym", ["self+sym", "anti"], [A[1] .+ A[2], A[3], R[1] .+ R[2], R[3]],
                  ["self + sym", "anti"],
                  "self + sym / anti", "(self + sym) + anti",
-                 "self + sym = X[$n,$n] + Σₘ≠$n (X[m,$n]+X[$n,m])/2,  anti = Σₘ≠$n (X[m,$n]−X[$n,m])/2\nself + sym"))
+                 "self + sym = X[$n,$n] + Σₘ≠$n (X[m,$n]+X[$n,m])/2,  anti = Σₘ≠$n (X[m,$n]−X[$n,m])/2\nself + sym"),
+                ("antisplit", ["self+sym", "anti m=0", "anti m≥1"], [A[1] .+ A[2], A[4], A[3] .- A[4], R[1] .+ R[2], R[4], R[3] .- R[4]],
+                 ["self + sym", "anti, m = 0 (BT ↔ BC)", "anti, m ≠ 0, $n (scattering)"],
+                 "self + sym / anti split into m = 0 and m ≥ 1", "(self + sym) + anti",
+                 "anti = Σₘ≠$n (X[m,$n]−X[$n,m])/2 = m = 0 part (barotropic ↔ mode $n) + m ≥ 1 part (mode $n ↔ other baroclinic modes)\nself + sym"))
     for (tag, names, F, pt, what, sumtxt, mftxt) in versions, zoom in (nothing, true)
         nc = length(names)
         panels = [("$(lab(k)) A$n " * pt[k], F[k]) for k in 1:nc]
