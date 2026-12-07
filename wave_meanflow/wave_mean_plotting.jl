@@ -1658,3 +1658,82 @@ function fig_nested_masks(band = BAND; mmax = MMAX, hmins = parse.(Int, split(ge
     return fig
 end
 "nested" in FIGS && fig_nested_masks()
+
+# ---------------------------------------------------------------- surface mean flow per window and over the 30 days
+# window means U, V (step 2) at the top s-level, moved to rho points and rotated to east / north; the 30-day mean is the
+# mean of the windows (equal length, no overlap). Colour: speed; arrows: velocity, length ∝ speed (capped at the 99th
+# percentile). The whole ocean is shown (sponge not masked); land grey.
+# -> meanflow_surface_windows_full/zoom<grid>.png (windows 1-10 + 30-day mean), meanflow_surface_30d_full/zoom<grid>.png
+const SPEED_CMAP = Makie.to_colormap(:amp)[1:round(Int, 0.62 * end)]     # white -> medium red: black arrows stay visible
+function fig_meanflow_surface()
+    lon, lat, h, ang, mr = NCDataset(g -> (mod.(Float64.(g["lon_rho"][:, :]), 360), Float64.(g["lat_rho"][:, :]), Float64.(g["h"][:, :]),
+                                           Float64.(g["angle"][:, :]), g["mask_rho"][:, :] .== 1), GRID)
+    nx, ny = size(lon)
+    fs(v) = (d = joinpath(mean_root, v); [joinpath(d, f) for f in sort(filter(f -> endswith(f, ".nc"), readdir(d)))])
+    fu, fv = fs("U"), fs("V"); nw = length(fu)
+    t0 = [DateTime(match(r"_(\d{8}T\d{2})\.nc$", f)[1], dateformat"yyyymmddTHH") for f in fu]
+    ue = fill(NaN, nx, ny, nw + 1); vn = similar(ue)
+    for w in 1:nw
+        u = NCDataset(d -> Float64.(d["U"].var[:, :, end, 1]), fu[w]); v = NCDataset(d -> Float64.(d["V"].var[:, :, end, 1]), fv[w])
+        ur = zeros(nx, ny); vr = zeros(nx, ny)
+        ur[2:end-1, :] .= 0.5 .* (u[1:end-1, :] .+ u[2:end, :]); ur[1, :] .= u[1, :]; ur[end, :] .= u[end, :]
+        vr[:, 2:end-1] .= 0.5 .* (v[:, 1:end-1] .+ v[:, 2:end]); vr[:, 1] .= v[:, 1]; vr[:, end] .= v[:, end]
+        ue[:, :, w] .= ifelse.(mr, ur .* cos.(ang) .- vr .* sin.(ang), NaN)
+        vn[:, :, w] .= ifelse.(mr, ur .* sin.(ang) .+ vr .* cos.(ang), NaN)
+    end
+    ue[:, :, end] .= dropdims(sum(ue[:, :, 1:nw]; dims = 3); dims = 3) ./ nw
+    vn[:, :, end] .= dropdims(sum(vn[:, :, 1:nw]; dims = 3); dims = 3) ./ nw
+    sp = hypot.(ue, vn)
+    smax = round(quantile(filter(isfinite, sp[:, :, 1:nw]), 0.99); sigdigits = 1)        # m s-1: colour top and arrow cap
+    @printf("surface speed: 99th percentile %.2f m/s, max %.2f m/s\n", smax, maximum(filter(isfinite, sp)))
+    bx, by = grid_outline(ZOOM_GRID); ztag = replace(splitext(basename(ZOOM_GRID))[1], "roms_grd_" => "")
+    lbl(k) = k <= nw ? @sprintf("win %d: %s – %s", k, Dates.format(t0[k], "mm-dd"), Dates.format(t0[k] + Hour(72), "mm-dd")) :
+                       @sprintf("30-day mean: %s – %s", Dates.format(t0[1], "mm-dd"), Dates.format(t0[end] + Hour(72), "mm-dd"))
+    function panel!(pos, k, zoom, st; first_col, last_row, tsize = 9)
+        ax = topdown_axis(pos; title = lbl(k), titlealign = :left, titlesize = tsize, titlefont = k > nw ? :bold : :regular,
+                          xlabel = last_row ? "Longitude" : "", ylabel = first_col ? "Latitude" : "",
+                          xticklabelsvisible = last_row, yticklabelsvisible = first_col, xticklabelsize = 8, yticklabelsize = 8,
+                          xlabelsize = 9, ylabelsize = 9)
+        hm = plot_curvilinear!(ax, lon, lat, sp[:, :, k]; colormap = SPEED_CMAP, colorrange = (0, smax), nan_color = RGBf(0.86, 0.86, 0.86),
+                               highclip = SPEED_CMAP[end])
+        contour!(ax, lon, lat, h; levels = [200, 1000, 3000], color = (:black, 0.3), linewidth = 0.4)
+        zoom && contour!(ax, lon, lat, h; levels = [3500], color = colorant"#00a651", linewidth = 0.5)
+        lines!(ax, bx, by; color = :black, linewidth = 1)
+        inb(i) = !zoom || (minimum(bx) - 0.1 <= lon[i] <= maximum(bx) + 0.1 && minimum(by) - 0.1 <= lat[i] <= maximum(by) + 0.1)
+        I = [i for i in CartesianIndices(lon)[1:st:end, 1:st:end] if mr[i] && isfinite(ue[i, k]) && inb(i)]
+        ls = 0.9 * st * 2.7 / 111 / smax                                                   # degrees per m s-1: smax ≈ one stride
+        cap = [min(1, smax / max(sp[i, k], eps())) for i in I]
+        arrows2d!(ax, lon[I], lat[I], cap .* ls .* ue[I, k], cap .* ls .* vn[I, k]; color = :black, shaftwidth = 0.7,
+                  minshaftlength = 1.5, tipwidth = 3.5, tiplength = 3)
+        zoom ? limits!(ax, minimum(bx) - 0.1, maximum(bx) + 0.1, minimum(by) - 0.1, maximum(by) + 0.1) : add_moorings!(ax; ms = 2.5, alpha = 0.5)
+        return hm
+    end
+    sub(zoom, st) = "top s-level of the window-mean U, V (3-day windows, step 2), east / north;  colour: speed;  arrows: velocity, every $(st)th point, " *
+                    "length ∝ speed, capped at $(smax) m s⁻¹\ncontours h = 200, 1000, 3000 m" * (zoom ? ", 3500 m (green)" : "; black box: $ztag grid") *
+                    ";  sponge not masked"
+    for zoom in (false, true)
+        st = zoom ? 26 : 40; zt = zoom ? "_zoom$(ztag).png" : "_full.png"
+        # windows 1-10 and the 30-day mean: 3 x 4
+        fig = Figure(; figkw(22, 19.5)..., backgroundcolor = :white)
+        Label(fig[0, 1:5], "Surface mean flow per 3-day window and over the 30 days"; halign = :left, font = :bold, fontsize = 11)
+        Label(fig[1, 1:5], sub(zoom, st); halign = :left, justification = :left, fontsize = 8, color = INK2)
+        hm = nothing
+        for k in 1:nw+1
+            r, c = fldmod1(k, 4)
+            hm = panel!(fig[1 + r, c], k, zoom, st; first_col = c == 1, last_row = r == 3)
+        end
+        Colorbar(fig[2:4, 5], hm; label = "speed (m s⁻¹)", labelsize = 9, ticklabelsize = 8, width = 8)
+        colgap!(fig.layout, 6); rowgap!(fig.layout, 4)
+        savefig("meanflow_surface_windows" * zt, fig)
+        # 30-day mean alone
+        st1 = zoom ? 14 : 18
+        fig = Figure(; figkw(16, 15)..., backgroundcolor = :white)
+        Label(fig[0, 1:2], "Surface mean flow, 30-day mean"; halign = :left, font = :bold, fontsize = 11)
+        Label(fig[1, 1:2], replace(sub(zoom, st1), ";  colour" => "\ncolour"); halign = :left, justification = :left, fontsize = 8, color = INK2)
+        hm = panel!(fig[2, 1], nw + 1, zoom, st1; first_col = true, last_row = true, tsize = 10)
+        Colorbar(fig[2, 2], hm; label = "speed (m s⁻¹)", labelsize = 9, ticklabelsize = 8, width = 8)
+        colgap!(fig.layout, 6)
+        savefig("meanflow_surface_30d" * zt, fig)
+    end
+end
+"msurf" in FIGS && fig_meanflow_surface()
