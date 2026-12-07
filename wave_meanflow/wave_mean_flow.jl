@@ -203,9 +203,12 @@ end
 # WMF_MODAL_FIELDS = "u,v,p" and WMF_MODAL_BANDS = "hp28,bp9_15,hp9" (defaults; batch: one field x band per task)
 const MODAL_FIELDS = String.(split(get(ENV, "WMF_MODAL_FIELDS", "u,v,p"), ","))
 const MODAL_BANDS  = [b for b in BANDS if b.name in split(get(ENV, "WMF_MODAL_BANDS", "hp28,bp9_15,hp9"), ",")]
+# WMF_P_HEAVE = "1": p_n − Kn zeta_wave, the mode-n part of the barotropic heave of the mean density (heave_K,
+# baroclinic_modes.jl; test: mode1_heave.jl). "0" (default): no correction, as the first runs.
+const P_HEAVE = get(ENV, "WMF_P_HEAVE", "0") == "1" ? mean_name(P_FROM) : nothing
 if 9 in STEPS
     modal_files = Dict("$(f)_n_$(b.name)" => window_modal(win, data_folder, mean_root; field = f, band = b, grid_file,
-                                                         nmode = NMODE, windows = WINDOWS)
+                                                         nmode = NMODE, windows = WINDOWS, heave = P_HEAVE)
                        for f in MODAL_FIELDS for b in MODAL_BANDS)
 end
 

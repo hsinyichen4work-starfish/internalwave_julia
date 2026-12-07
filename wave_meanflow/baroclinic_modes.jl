@@ -42,8 +42,37 @@ function project_bc!(F, fbc2, xbc, ζ, h, dz0, φ)
     return F
 end
 
+# heave correction of p_n (mode1_heave.jl): the barotropic tide lifts the column by ζ (z + h)/H, so the mean density
+# heaved at fixed z adds p′ = ζ P̂(z), P̂(z) = (g/H) ∫_z^0 (−∂ρ̄/∂z′)(z′ + h) dz′. Not depth-uniform, so p_bc keeps it
+# (φ0 = 1 is the free-surface mode 0 only to O(N²H/g)); its mode-n part is Kn ζ_wave, Kn = (1/H) ∫ P̂ φn dz.
+# K (nx, ny, nmode) from the window mean density ρ̄ (the one p_wave is built from) on the levels of zeta_window.
+function heave_K(ρbar, ζbar, h, z0, dz0, φ; g = 9.81)
+    nx, ny, N = size(ρbar); nm = size(φ, 4)
+    K = zeros(Float32, nx, ny, nm); zr = zeros(N); Hz = zeros(N); q = zeros(N); P = zeros(N)
+    @inbounds for j in 1:ny, i in 1:nx
+        H = ζbar[i, j] + h[i, j]
+        for k in 1:N; zr[k] = ζbar[i, j] + H * z0[i, j, k]; Hz[k] = H * dz0[i, j, k]; end
+        r(k) = Float64(ρbar[i, j, k])
+        all(k -> isfinite(r(k)), 1:N) || continue
+        q[1] = -(r(2) - r(1)) / (zr[2] - zr[1]); q[N] = -(r(N) - r(N-1)) / (zr[N] - zr[N-1])
+        for k in 2:N-1; q[k] = -(r(k+1) - r(k-1)) / (zr[k+1] - zr[k-1]); end
+        top = 0.0
+        for k in N:-1:1
+            d = g * q[k] * (zr[k] + h[i, j]) / H * Hz[k]
+            P[k] = top + 0.5d; top += d
+        end
+        for n in 1:nm
+            a = 0.0
+            for k in 1:N; a += P[k] * φ[i, j, k, n] * Hz[k]; end
+            K[i, j, n] = isfinite(a) ? a / H : 0f0
+        end
+    end
+    return K
+end
+
+# heave = name of the window-mean density for the heave correction of p (e.g. "rhoi_window"), nothing = none
 function window_modal(win, data_folder, mean_root; field, band, grid_file, nmode = 10, windows = 1:win.nwin,
-                      t_ref = DateTime(1994, 1, 1), verbose = true)
+                      heave = nothing, t_ref = DateTime(1994, 1, 1), verbose = true)
     td = win.td
     own = wave_owner(win)
     recs_of = [findall(==(w), own) for w in 1:win.nwin]
@@ -82,11 +111,19 @@ function window_modal(win, data_folder, mean_root; field, band, grid_file, nmode
         mkpath(dirname(fo)); rm(fo * ".tmp"; force = true)
         φ = NCDataset(d -> d["phi"].var[:, :, :, :], fwin(mtag, w))
         size(φ, 4) == nmode || error("$(fwin(mtag, w)) has $(size(φ, 4)) modes, nmode = $nmode")
+        K = nothing
+        if field == "p" && heave !== nothing
+            ρbar = NCDataset(d -> d[heave].var[:, :, :, 1], fwin(heave, w))
+            K = heave_K(ρbar, G.ζbar[w], G.h, G.z0, G.dz0, φ); ρbar = nothing
+            verbose && @printf("  window %d: heave correction from %s, median K1/(ρ0 g) %.5f\n", w, heave,
+                               median(filter(!iszero, K[:, :, 1])) / (rho0 * g))
+        end
         nvar = zeros(Float64, nx, ny, nmode); bcvar = zeros(Float64, nx, ny)
         din = NCDataset(fwin(nw, w)); dbt = NCDataset(fwin(nb, w)); dzw = field == "p" ? NCDataset(fwin(nzw, w)) : nothing
         try
             NCDataset(fo * ".tmp", "c"; attrib = ["title" => "$nout: $(field)_bc = $nw $(field == "p" ? "+ rho0 g $nzw " : "")− $nb projected on the $nmode vertical modes of the window",
                                                  "modes_file" => fwin(mtag, w), "window" => w, "nmode" => nmode,
+                                                 "heave_correction" => K === nothing ? "none" : "p_n − K_n zeta_wave, K_n from $heave (heave_K)",
                                                  "created" => string(now())]) do ds
                 defDim(ds, "xi_rho", nx); defDim(ds, "eta_rho", ny); defDim(ds, "mode", nmode)
                 defDim(ds, "time", length(rs)); defDim(ds, "one", 1)
@@ -104,6 +141,7 @@ function window_modal(win, data_folder, mean_root; field, band, grid_file, nmode
                     bc_record!(xbc, x, bt)                                                     # step 8
                     field == "u" ? u2rho!(xr, xbc) : field == "v" ? v2rho!(xr, xbc) : nothing
                     project_bc!(F, fbc2, xr, view(G.ζ, :, :, n), G.h, G.dz0, φ)                 # step 9
+                    K === nothing || (F .-= K .* zw)                                           # heave correction (p)
                     for m in 1:nmode
                         v[:, :, m, i] = F[:, :, m]
                         @views nvar[:, :, m] .+= (G.ζ[:, :, n] .+ G.h) .* F[:, :, m] .^ 2
