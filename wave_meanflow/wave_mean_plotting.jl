@@ -1063,7 +1063,7 @@ end
 # domain, sponge grey, outline of ZOOM_GRID; zoom = true: limits of the ZOOM_GRID outline, moorings by type.
 # Area integrals (GW) outside the sponge / inside the ZOOM_GRID outline go into the panel titles and are returned.
 # -> <fname>_full.png / <fname>_zoom<tag>.png
-function draw_pair_maps(panels, title, sub, fname; zoom = nothing, lim = 25, use_mask = false)
+function draw_pair_maps(panels, title, sub, fname; zoom = nothing, lim = 25, use_mask = false, ncol = length(panels))
     lon, lat, h = NCDataset(g -> (mod.(Float64.(g["lon_rho"][:, :]), 360), Float64.(g["lat_rho"][:, :]), Float64.(g["h"][:, :])), GRID)
     sp, dA = NCDataset(d -> ((d["sponge"][:, :] .== 1) .| (d["edge"][:, :] .== 1), Float64.(d["dA"][:, :])),
                        joinpath(mean_root, "mask", "mask_$MASK_TAG.nc")); s = Int(MASK_SP)
@@ -1077,15 +1077,18 @@ function draw_pair_maps(panels, title, sub, fname; zoom = nothing, lim = 25, use
     where_ = (use_mask ? "over the mask ($MASK_TXT)" : zoom === nothing ? "outside the $(s)-pt sponge" : "") *
              (zoom === nothing ? "" : (use_mask ? " " : "") * "inside the $ztag grid (black box)")
     grey = use_mask ? "grey: outside the mask" : "grey: $(s)-pt sponge"
-    fig = Figure(; figkw(zoom === nothing ? 19 : 17, zoom === nothing ? 10 : 10.5)..., backgroundcolor = :white)
-    Label(fig[0, 1:3], title; halign = :left, font = :bold, fontsize = 11)
-    Label(fig[1, 1:3], sub * "\nGW: area integral $where_\n" * (zoom === nothing ? "$grey; black box: $ztag grid; " : use_mask ? "$grey; " : "") *
+    nrow = cld(length(panels), ncol)
+    fig = Figure(; figkw((zoom === nothing ? 19 : 17) * ncol / 2, (zoom === nothing ? 10 : 10.5) + (nrow - 1) * 7.5)..., backgroundcolor = :white)
+    Label(fig[0, 1:ncol+1], title; halign = :left, font = :bold, fontsize = 11)
+    Label(fig[1, 1:ncol+1], sub * "\nGW: area integral $where_\n" * (zoom === nothing ? "$grey; black box: $ztag grid; " : use_mask ? "$grey; " : "") *
           "contours h = 200, 500, 1000, 3000 m" * (zoom === nothing ? "" : " (grey), 3500 m (green: the rise)");
           halign = :left, justification = :left, fontsize = 8, color = INK2)
     hm = nothing
     for (k, (ttl, F)) in enumerate(panels)
-        ax = topdown_axis(fig[2, k]; title = ttl * @sprintf("\n%.2f GW", V[k]), titlealign = :left, titlesize = 10,
-                          xlabel = "Longitude", ylabel = k == 1 ? "Latitude" : "", yticklabelsvisible = k == 1)
+        r, c = 2 + (k - 1) ÷ ncol, 1 + (k - 1) % ncol; last_row = r == 1 + nrow
+        ax = topdown_axis(fig[r, c]; title = ttl * @sprintf("\n%.2f GW", V[k]), titlealign = :left, titlesize = 10,
+                          xlabel = last_row ? "Longitude" : "", xticklabelsvisible = last_row,
+                          ylabel = c == 1 ? "Latitude" : "", yticklabelsvisible = c == 1)
         hm = plot_curvilinear!(ax, lon, lat, ifelse.(sp, NaN, 1e3 .* F); colormap = Reverse(:RdBu), colorrange = (-lim, lim),
                                nan_color = RGBf(0.86, 0.86, 0.86), highclip = colorant"#67001f", lowclip = colorant"#053061")
         contour!(ax, lon, lat, h; levels = [200, 500, 1000, 3000], color = (:black, 0.35), linewidth = 0.5)
@@ -1100,7 +1103,7 @@ function draw_pair_maps(panels, title, sub, fname; zoom = nothing, lim = 25, use
                                               rowgap = 0, padding = (4, 4, 2, 2), backgroundcolor = (:white, 0.85))
         end
     end
-    Colorbar(fig[2, length(panels) + 1], hm; label = "mW m⁻²", labelsize = 9, ticklabelsize = 8, width = 8)
+    Colorbar(fig[2:1+nrow, ncol + 1], hm; label = "mW m⁻²", labelsize = 9, ticklabelsize = 8, width = 8)
     colgap!(fig.layout, 8); rowgap!(fig.layout, 2)
     savefig(fname * (zoom === nothing ? "_full.png" : "_zoom$(ztag).png"), fig)
     return V
@@ -1141,6 +1144,61 @@ end
 if "anrnmap" in FIGS
     for n in parse.(Int, split(get(ENV, "WMF_ANRN_MODES", "1"), ","))
         fig_anrn_maps(; n)
+    end
+end
+
+# ---------------------------------------------------------------- Fig 13e: A_n, R_n split into self / sym / anti maps
+# gain of mode n = Σ_m X[m,n] = self X[n,n] + sym Σ_{m≠n} (X[m,n] + X[n,m])/2 + anti Σ_{m≠n} (X[m,n] − X[n,m])/2
+# (as the parts-per-mode figure), X = Σ An1..An5 (row 1) and Σ Rn1..Rn3 (row 2), m = 0..10. anti sums to 0 over n.
+# -> anrn_parts_mode<n>_<band>_<mask>_full.png / _zoom<tag>.png
+function anrn_parts_map(band, ts, n; windows = TWIN)
+    P = nothing
+    for w in windows, t in ts
+        d = joinpath(mean_root, "$(t)_$band"); f = joinpath(d, first(filter(x -> occursin(@sprintf("_win%03d_", w), x), readdir(d))))
+        col, row = NCDataset(ds -> (Float64.(ds["$(t)_$band"].var[:, :, :, n+1]), Float64.(ds["$(t)_$band"].var[:, :, n+1, :])), f)  # X[m,n], X[n,m]
+        o = setdiff(axes(col, 3), n + 1)
+        self = col[:, :, n+1]
+        sym = dropdims(sum(col[:, :, o] .+ row[:, :, o]; dims = 3); dims = 3) ./ 2
+        anti = dropdims(sum(col[:, :, o] .- row[:, :, o]; dims = 3); dims = 3) ./ 2
+        X = (self, sym, anti) ./ length(windows)
+        P === nothing ? (P = collect(X)) : (P .= P .+ collect(X))
+    end
+    P
+end
+function fig_anrn_parts(band = BAND; n = 1)
+    A = anrn_parts_map(band, ["An1", "An2", "An3", "An4", "An5"], n); R = anrn_parts_map(band, ["Rn1", "Rn2", "Rn3"], n)
+    GC.gc()                                                           # self + sym + anti = Σ_m X[m,n] by construction
+    mk = NCDataset(d -> d["mask"][:, :] .== 1, joinpath(mean_root, "mask", "mask_$MASK_TAG.nc"))
+    lim = haskey(ENV, "WMF_ANRN_LIM") ? parse(Float64, ENV["WMF_ANRN_LIM"]) :
+          round(1e3 * quantile(abs.(filter(isfinite, reduce(vcat, [F[mk] for F in [A; R]]))), 0.98); sigdigits = 1)
+    pn = ("self: X[$n,$n]", "sym: Σₘ≠$n (X[m,$n]+X[$n,m])/2", "anti: Σₘ≠$n (X[m,$n]−X[$n,m])/2")
+    lab(k) = "($(Char('a' + k - 1)))"
+    ttl = "Mode-$n A$n (top) and R$n (bottom): %s, $band, windows $(first(TWIN))–$(last(TWIN))"
+    sub0 = "X = An1+…+An5 (top), Rn1+Rn2+Rn3 (bottom), m = 0–10;  %s = A$n, R$n (Fig. anrn_mode$n)\n" *
+           "%s: exchange with the mean flow\nanti: moves energy between mode $n and the other modes (sums to 0 over all modes)\n" *
+           "red: mode $n gains, blue: mode $n loses"
+    # 3 columns: self / sym / anti;  2 columns: self + sym / anti
+    versions = (("parts", ["self", "sym", "anti"], [[A[k] for k in 1:3]; [R[k] for k in 1:3]], [pn...],
+                 "self / symmetric / antisymmetric parts", "self + sym + anti", "self, sym"),  # (3 cols: formulas in titles)
+                ("selfsym", ["self+sym", "anti"], [A[1] .+ A[2], A[3], R[1] .+ R[2], R[3]],
+                 ["self + sym", "anti"],
+                 "self + sym / anti", "(self + sym) + anti",
+                 "self + sym = X[$n,$n] + Σₘ≠$n (X[m,$n]+X[$n,m])/2,  anti = Σₘ≠$n (X[m,$n]−X[$n,m])/2\nself + sym"))
+    for (tag, names, F, pt, what, sumtxt, mftxt) in versions, zoom in (nothing, true)
+        nc = length(names)
+        panels = [("$(lab(k)) A$n " * pt[k], F[k]) for k in 1:nc]
+        append!(panels, [("$(lab(nc + k)) R$n " * pt[k], F[nc + k]) for k in 1:nc])
+        V = draw_pair_maps(panels, Printf.format(Printf.Format(ttl), what), Printf.format(Printf.Format(sub0), sumtxt, mftxt),
+                           "anrn_$(tag)_mode$(n)_$(band)_$(MASK_TAG)"; zoom, lim, use_mask = true, ncol = nc)
+        @printf("%s mode %d, %s, %s: A %s = %s (sum %.3f), R = %s (sum %.3f) GW (colour ±%g mW m-2)\n", band, n, tag,
+                zoom === nothing ? "full" : "zoom", join(names, "/"), join((@sprintf("%.3f", v) for v in V[1:nc]), " "), sum(V[1:nc]),
+                join((@sprintf("%.3f", v) for v in V[nc+1:end]), " "), sum(V[nc+1:end]), lim)
+        GC.gc()
+    end
+end
+if "anrnparts" in FIGS
+    for n in parse.(Int, split(get(ENV, "WMF_ANRN_MODES", "1"), ","))
+        fig_anrn_parts(; n)
     end
 end
 
