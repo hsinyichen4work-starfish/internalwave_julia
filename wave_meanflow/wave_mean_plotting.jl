@@ -1254,6 +1254,98 @@ function fig_budget_maps(band = BAND; n = 1)
 end
 "budgetmap" in FIGS && foreach(n -> fig_budget_maps(; n), parse.(Int, split(get(ENV, "WMF_ANRN_MODES", "1"), ",")))
 
+# ---------------------------------------------------------------- Fig 13g: budget maps (a), (f) per window + flux vectors
+# windows TWIN, 2 x 4 panels (as the per-window Rn figures), over the mask: −∇·F_n, D_n (as fig_budget_maps, per window),
+# and |F_n| (colour) with F_n arrows (east / north, rotated by the grid angle).
+# -> budget_windows_<divF|D|flux>_mode<n>_<band>_<mask>_<full|zoom<tag>>.png
+function draw_window_maps(F, t0, ttl, sub, fname; zoom = nothing, lim = 25, V = nothing, cmap = Reverse(:RdBu),
+                          crange = (-lim, lim), clabel = "mW m⁻²", scale = 1e3, vec = nothing)
+    lon, lat, h = NCDataset(g -> (mod.(Float64.(g["lon_rho"][:, :]), 360), Float64.(g["lat_rho"][:, :]), Float64.(g["h"][:, :])), GRID)
+    out = NCDataset(d -> d["mask"][:, :] .!= 1, joinpath(mean_root, "mask", "mask_$MASK_TAG.nc"))
+    bx, by = grid_outline(ZOOM_GRID); ztag = replace(splitext(basename(ZOOM_GRID))[1], "roms_grd_" => "")
+    nw = size(F, 3)
+    fig = Figure(; figkw(zoom === nothing ? 22 : 21, zoom === nothing ? 14 : 14.5)..., backgroundcolor = :white)
+    Label(fig[0, 1:5], ttl; halign = :left, font = :bold, fontsize = 11)
+    Label(fig[1, 1:5], sub * "\ngrey: outside the mask ($MASK_TXT); " * (zoom === nothing ? "black box: $ztag grid; " : "") *
+          "contours h = 200, 500, 1000, 3000 m" * (zoom === nothing ? "" : " (grey), 3500 m (green: the rise)");
+          halign = :left, justification = :left, fontsize = 8, color = INK2)
+    hm = nothing
+    for k in 1:nw
+        r, c = fldmod1(k, 4)
+        ax = topdown_axis(fig[1 + r, c]; title = @sprintf("win %d: %s – %s", TWIN[k], Dates.format(t0[k], "mm-dd"),
+                          Dates.format(t0[k] + Hour(72), "mm-dd")) * (V === nothing ? "" : "\n" * V[k]),
+                          titlealign = :left, titlesize = 9, xlabel = r == 2 ? "Longitude" : "", ylabel = c == 1 ? "Latitude" : "",
+                          xticklabelsvisible = r == 2, yticklabelsvisible = c == 1, xticklabelsize = 8, yticklabelsize = 8,
+                          xlabelsize = 9, ylabelsize = 9)
+        hm = plot_curvilinear!(ax, lon, lat, ifelse.(out, NaN, scale .* F[:, :, k]); colormap = cmap, colorrange = crange,
+                               nan_color = RGBf(0.86, 0.86, 0.86), highclip = cmap isa Reverse ? colorant"#67001f" : nothing,
+                               lowclip = cmap isa Reverse ? colorant"#053061" : nothing)
+        contour!(ax, lon, lat, h; levels = [200, 500, 1000, 3000], color = (:black, 0.35), linewidth = 0.4)
+        zoom === nothing || contour!(ax, lon, lat, h; levels = [3500], color = colorant"#00a651", linewidth = 0.5)
+        lines!(ax, bx, by; color = :black, linewidth = 1)
+        if vec !== nothing                                            # (east, north, stride, length of 1 unit in degrees)
+            ue, vn, st, ls, fmax = vec
+            I = [i for i in CartesianIndices(lon)[1:st:end, 1:st:end] if !out[i] && isfinite(ue[i, k]) &&
+                 (zoom === nothing || (minimum(bx) - 0.1 <= lon[i] <= maximum(bx) + 0.1 && minimum(by) - 0.1 <= lat[i] <= maximum(by) + 0.1))]
+            cap = [min(1, 1 / (ls * hypot(ue[i, k], vn[i, k]) / (ls * fmax * 1e3))) for i in I]       # length ≤ that of |F| = fmax
+            arrows2d!(ax, lon[I], lat[I], cap .* ls .* ue[I, k], cap .* ls .* vn[I, k]; color = :black, shaftwidth = 0.7, minshaftlength = 1.5,
+                      tipwidth = 3.5, tiplength = 3)
+        end
+        if zoom === nothing
+            add_moorings!(ax; ms = 2.5, alpha = 0.5)
+        else
+            add_moorings_typed!(ax)
+            limits!(ax, minimum(bx) - 0.1, maximum(bx) + 0.1, minimum(by) - 0.1, maximum(by) + 0.1)
+            k == nw && axislegend(ax; position = :rb, framevisible = true, labelsize = 7, patchsize = (6, 6),
+                                  rowgap = 0, padding = (3, 3, 1, 1), backgroundcolor = (:white, 0.85))
+        end
+    end
+    Colorbar(fig[2:3, 5], hm; label = clabel, labelsize = 9, ticklabelsize = 8, width = 8)
+    colgap!(fig.layout, 6); rowgap!(fig.layout, 4)
+    savefig(fname * (zoom === nothing ? "_full.png" : "_zoom$(ztag).png"), fig)
+end
+function fig_budget_windows(band = BAND; n = 1)
+    lon, lat, ang = NCDataset(g -> (mod.(Float64.(g["lon_rho"][:, :]), 360), Float64.(g["lat_rho"][:, :]), Float64.(g["angle"][:, :])), GRID)
+    mk = NCDataset(d -> d["mask"][:, :] .== 1, joinpath(mean_root, "mask", "mask_$MASK_TAG.nc"))
+    dA = NCDataset(d -> Float64.(d["dA"][:, :]), joinpath(mean_root, "mask", "mask_$MASK_TAG.nc"))
+    bx, by = grid_outline(ZOOM_GRID)
+    inz = [mk[i] && inpoly(lon[i], lat[i], bx, by) for i in CartesianIndices(lon)]
+    ig(F, m) = (ok = m .& isfinite.(F); sum(F[ok] .* dA[ok]) / 1e9)
+    nw = length(TWIN); sz = size(lon)
+    mdivF = zeros(sz..., nw); D = zeros(sz..., nw); Fe = zeros(sz..., nw); Fn = zeros(sz..., nw); t0 = DateTime[]
+    for (k, w) in enumerate(TWIN)
+        d = joinpath(mean_root, "flux_$band"); fn = first(filter(x -> occursin(@sprintf("_win%03d_", w), x), readdir(d)))
+        push!(t0, DateTime(match(r"_(\d{8}T\d{2})\.nc$", fn)[1], dateformat"yyyymmddTHH"))
+        dv, dE, WI, fx, fy = NCDataset(ds -> Tuple(Float64.(ds[v].var[:, :, n+1]) for v in ("divF", "dEdt", "WI", "Fx", "Fy")), joinpath(d, fn))
+        src = anrn_map(band, ["An1", "An2", "An3", "An4", "An5", "Rn1", "Rn2", "Rn3", "TC", "EC1", "EC2", "EC3"], n; windows = [w]) .+
+              ifelse.(isnan.(WI), 0.0, WI)
+        mdivF[:, :, k] = .-dv; D[:, :, k] = dE .+ dv .- src
+        Fe[:, :, k] = fx .* cos.(ang) .- fy .* sin.(ang); Fn[:, :, k] = fx .* sin.(ang) .+ fy .* cos.(ang)
+        GC.gc()
+    end
+    Fm = hypot.(Fe, Fn)
+    lim = parse(Float64, get(ENV, "WMF_BUDMAP_LIM", "25"))
+    fmax = round(1e-3 * quantile(filter(isfinite, Fm[repeat(mk, 1, 1, nw)]), 0.99); sigdigits = 1)   # kW m-1
+    for zoom in (nothing, true)
+        m = zoom === nothing ? mk : inz; wh = zoom === nothing ? "over the mask" : "over the mask inside the black box"
+        for (tag, F, ttl, sub) in (("divF", mdivF, "Mode-$n flux convergence −∇·F$n", "red: flux converges (mode $n gains), blue: diverges (radiates out)"),
+                                   ("D", D, "Mode-$n residual D$n", "D$n = dE$n/dt + ∇·F$n − (A$n + R$n + Σₘ TC[m,$n] + EC + WI), all Σ over m = 0–10; < 0: dissipation"))
+            V = [@sprintf("%.2f GW", ig(F[:, :, k], m)) for k in 1:nw]
+            @printf("%s %s %s: %s\n", tag, zoom === nothing ? "full" : "zoom", wh, join(V, "  "))
+            draw_window_maps(F, t0, "$ttl per 3-day window, $band", sub * "\nGW: area integral $wh",
+                             "budget_windows_$(tag)_mode$(n)_$(band)_$(MASK_TAG)"; zoom, lim, V)
+            GC.gc()
+        end
+        st = zoom === nothing ? 36 : 18; deg = round(0.9 * st * 2.7 / 111; digits = 2); ls = deg / (1e3 * fmax)   # |F| ≥ fmax: ~ one arrow spacing
+        draw_window_maps(Fm, t0, "Mode-$n energy flux F$n = H⟨p$n u$n⟩ per 3-day window, $band",
+                         "colour: |F$n|; arrows: F$n (every $(st)th point; arrow length ∝ |F$n|, capped at $fmax kW m⁻¹ = $(deg)°)",
+                         "budget_windows_flux_mode$(n)_$(band)_$(MASK_TAG)"; zoom, cmap = :amp, crange = (0, fmax), clabel = "|F$n| (kW m⁻¹)",
+                         scale = 1e-3, vec = (Fe, Fn, st, ls, fmax))
+        GC.gc()
+    end
+end
+"budgetwinmap" in FIGS && foreach(n -> fig_budget_windows(; n), parse.(Int, split(get(ENV, "WMF_ANRN_MODES", "1"), ",")))
+
 # ---------------------------------------------------------------- Fig 13c: Fig 13b per window, one figure per term
 # panels = windows TWIN (2 x 4), same colour range ±WMF_TCM1_LIM; titles: window dates (72-h windows) and the
 # area integral (as Fig 13b). -> tc_mode1_windows_<TC01|TC1m>_<band>_<full|zoom<tag>>.png
