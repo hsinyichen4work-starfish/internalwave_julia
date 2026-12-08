@@ -1262,8 +1262,8 @@ function fig_budget_maps(band = BAND; n = 1)
     S = G .- TCall                                                    # Σ_{m≥1} TC[n,m] = −Σ_{m≥1} TC[m,n] (antisymmetric, TC[n,n] = 0): mode n → other modes
     src = AR .+ TCall .+ EC .+ ifelse.(isnan.(WI), 0.0, WI)
     D = dEdt .- mdivF .- src
-    lim = parse(Float64, get(ENV, "WMF_BUDMAP_LIM", "25"))
     σkm = parse(Float64, get(ENV, "WMF_BUDMAP_SMOOTH", "0"))             # Gaussian σ [km]; 0 = no smoothing
+    lim = parse(Float64, get(ENV, "WMF_BUDMAP_LIM", band == "hp9" ? (σkm > 0 ? "5" : "10") : "25"))   # hp9: weaker field
     stag, ssub = "", ""
     raw = [("", X) for X in (mdivF, G, S, AR, src, D)]                 # unsmoothed: their integrals go in the titles
     if σkm > 0
@@ -1293,6 +1293,94 @@ function fig_budget_maps(band = BAND; n = 1)
     @printf("  over the mask: dE/dt %.3f  EC %.3f  WI %.4f  TC all %.3f GW\n", ig(dEdt), ig(EC), ig(WI), ig(TCall))
 end
 "budgetmap" in FIGS && foreach(n -> fig_budget_maps(; n), parse.(Int, split(get(ENV, "WMF_ANRN_MODES", "1"), ",")))
+
+# ---------------------------------------------------------------- Fig 13f2: closure of the budget, σ(D) per mode
+# Area-weighted spatial standard deviation over the mask (full / inside the zoom grid) of the time-mean residual of
+# mode n, as more terms go in (sign: D = dE/dt + ∇·F − sources):
+#   blue  D = dE/dt + ∇·F_n − WI_n − TC[0,n]
+#   green D = blue − Σ_{m=1..10} TC[m,n]
+#   red   D = green − (A_n + R_n + EC_n)   (= D_n of fig_budget_maps)
+# solid: unsmoothed maps; dashed: Gaussian σ = WMF_BUDSIG_SMOOTH km (default 50).
+# -> budget_sigma_<band>_<mask>.png / .txt
+function fig_budget_sigma(band = BAND; nmax = parse(Int, get(ENV, "WMF_BUDSIG_NMAX", "10")))
+    σkm = parse(Float64, get(ENV, "WMF_BUDSIG_SMOOTH", "50"))
+    nw = length(TWIN); modes = 1:nmax
+    fpick(d, w) = joinpath(d, first(filter(x -> occursin(@sprintf("_win%03d_", w), x), readdir(d))))
+    # Σ_m [m, n] of the listed terms for all n at once: (nx, ny, 11)
+    function msum(ts)
+        F = nothing
+        for w in TWIN, t in ts
+            X = NCDataset(ds -> Float64.(dropdims(sum(ds["$(t)_$band"].var[:, :, :, :]; dims = 3); dims = 3)), fpick(data_dir("$(t)_$band"), w))
+            F === nothing ? (F = X ./ nw) : (F .+= X ./ nw); GC.gc()
+        end
+        F
+    end
+    fx(var) = (F = nothing; for w in TWIN
+                   X = NCDataset(ds -> Float64.(ds[var].var[:, :, :]), fpick(joinpath(mean_root, "flux_$band"), w))
+                   F === nothing ? (F = X ./ nw) : (F .+= X ./ nw)
+               end; F)
+    divF, dEdt, WI = fx("divF"), fx("dEdt"), fx("WI"); WI = ifelse.(isnan.(WI), 0.0, WI)
+    G = nothing
+    for w in TWIN
+        X = NCDataset(ds -> Float64.(ds["TC_$band"].var[:, :, 1, :]), fpick(joinpath(mean_root, "TC_$band"), w))
+        G === nothing ? (G = X ./ nw) : (G .+= X ./ nw)
+    end
+    TCall = msum(["TC"]); AREC = msum(["An1", "An2", "An3", "An4", "An5", "Rn1", "Rn2", "Rn3", "EC1", "EC2", "EC3"])
+    mk = NCDataset(d -> d["mask"][:, :] .== 1, joinpath(mean_root, "mask", "mask_$MASK_TAG.nc"))
+    dA = NCDataset(d -> Float64.(d["dA"][:, :]), joinpath(mean_root, "mask", "mask_$MASK_TAG.nc"))
+    lon, lat = NCDataset(g -> (mod.(Float64.(g["lon_rho"][:, :]), 360), Float64.(g["lat_rho"][:, :])), GRID)
+    pm, pn = NCDataset(g -> (Float64.(g["pm"][:, :]), Float64.(g["pn"][:, :])), GRID)
+    bx, by = grid_outline(ZOOM_GRID); ztag = replace(splitext(basename(ZOOM_GRID))[1], "roms_grd_" => "")
+    bb = (minimum(bx) - 0.5, maximum(bx) + 0.5, minimum(by) - 0.5, maximum(by) + 0.5)
+    regions = [("full domain", mk),
+               ("inside the $ztag grid", [mk[i] && bb[1] <= lon[i] <= bb[2] && bb[3] <= lat[i] <= bb[4] && inpoly(lon[i], lat[i], bx, by)
+                                         for i in CartesianIndices(lon)])]
+    sig(D, rg) = (ok = rg .& isfinite.(D); w = dA[ok]; x = D[ok]; μ = sum(w .* x) / sum(w); sqrt(sum(w .* (x .- μ) .^ 2) / sum(w)))
+    names = ["dE/dt + ∇·F − WI − TC[0,n]", "… − Σₘ₌₁¹⁰ TC[m,n]", "… − (Aₙ + Rₙ + ECₙ) = Dₙ"]
+    cols = [colorant"#1f4fd6", colorant"#1a9850", colorant"#d62728"]
+    S = zeros(2, 2, 3, nmax)                                          # region, raw / smoothed, curve, mode
+    for n in modes
+        Db = dEdt[:, :, n+1] .+ divF[:, :, n+1] .- WI[:, :, n+1] .- G[:, :, n+1]
+        Dg = Db .- (TCall[:, :, n+1] .- G[:, :, n+1])
+        Dr = Dg .- AREC[:, :, n+1]
+        for (k, D) in enumerate((Db, Dg, Dr))
+            Ds = gauss_smooth(D, mk, pm, pn, σkm)
+            for r in 1:2
+                S[r, 1, k, n] = sig(D, regions[r][2]); S[r, 2, k, n] = sig(Ds, regions[r][2])
+            end
+        end
+        @printf("mode %d σ [mW m-2] full: %.3f %.3f %.3f | smoothed %.3f %.3f %.3f\n", n, (1e3 .* S[1, 1, :, n])..., (1e3 .* S[1, 2, :, n])...)
+    end
+    fig = Figure(; figkw(19, 9.5)..., backgroundcolor = :white)
+    Label(fig[0, 1:2], "Closure of the mode-n energy budget, $band, mean of windows $(first(TWIN))–$(last(TWIN))";
+          halign = :left, font = :bold, fontsize = 11)
+    Label(fig[1, 1:2], "σ_D: area-weighted spatial standard deviation of the time-mean residual over the mask\n($MASK_TXT), as terms are added\n" *
+          "solid: unsmoothed maps;  dashed: Gaussian smoothing σ = $(round(Int, σkm)) km over the mask";
+          halign = :left, justification = :left, fontsize = 8, color = INK2)
+    for r in 1:2
+        ax = Axis(fig[2, r]; title = "($('a' + r - 1)) $(regions[r][1])", titlealign = :left, titlesize = 10, xlabel = "mode n",
+                  ylabel = r == 1 ? "σ_D [mW m⁻²]" : "", xticks = modes, xgridvisible = false, ygridcolor = (:black, 0.08))
+        for k in 1:3
+            lines!(ax, modes, 1e3 .* S[r, 1, k, :]; color = cols[k], linewidth = 2, label = names[k])
+            lines!(ax, modes, 1e3 .* S[r, 2, k, :]; color = cols[k], linewidth = 2, linestyle = :dash)
+            scatter!(ax, modes, 1e3 .* S[r, 1, k, :]; color = cols[k], markersize = 6, strokecolor = :white, strokewidth = 1)
+        end
+        ylims!(ax, 0, nothing)
+        r == 1 && axislegend(ax; position = :rt, framevisible = true, labelsize = 8, patchsize = (18, 8), rowgap = 0,
+                             padding = (4, 4, 2, 2), backgroundcolor = (:white, 0.85))
+    end
+    colgap!(fig.layout, 12); rowgap!(fig.layout, 4)
+    savefig("budget_sigma_$(band)_$(MASK_TAG).png", fig)
+    open(joinpath(fig_dir, "budget_sigma_$(band)_$(MASK_TAG).txt"), "w") do io
+        println(io, "# σ_D [mW m-2], $band, windows $(first(TWIN))-$(last(TWIN)), mask $MASK_TAG; smoothing σ = $(round(Int, σkm)) km")
+        println(io, "# region mode  blue green red | smoothed: blue green red")
+        for r in 1:2, n in modes
+            @printf(io, "%-6s %2d  %8.4f %8.4f %8.4f | %8.4f %8.4f %8.4f\n", r == 1 ? "full" : "zoom", n,
+                    (1e3 .* S[r, 1, :, n])..., (1e3 .* S[r, 2, :, n])...)
+        end
+    end
+end
+"budgetsigma" in FIGS && fig_budget_sigma()
 
 # ---------------------------------------------------------------- Fig 13g: budget maps (a), (f) per window + flux vectors
 # windows TWIN, 2 x 4 panels (as the per-window Rn figures), over the mask: −∇·F_n, D_n (as fig_budget_maps, per window),
