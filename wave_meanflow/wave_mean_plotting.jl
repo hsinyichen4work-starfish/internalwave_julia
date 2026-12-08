@@ -1063,7 +1063,7 @@ end
 # domain, sponge grey, outline of ZOOM_GRID; zoom = true: limits of the ZOOM_GRID outline, moorings by type.
 # Area integrals (GW) outside the sponge / inside the ZOOM_GRID outline go into the panel titles and are returned.
 # -> <fname>_full.png / <fname>_zoom<tag>.png
-function draw_pair_maps(panels, title, sub, fname; zoom = nothing, lim = 25, use_mask = false, ncol = length(panels))
+function draw_pair_maps(panels, title, sub, fname; zoom = nothing, lim = 25, use_mask = false, ncol = length(panels), Vfrom = nothing)
     lon, lat, h = NCDataset(g -> (mod.(Float64.(g["lon_rho"][:, :]), 360), Float64.(g["lat_rho"][:, :]), Float64.(g["h"][:, :])), GRID)
     sp, dA = NCDataset(d -> ((d["sponge"][:, :] .== 1) .| (d["edge"][:, :] .== 1), Float64.(d["dA"][:, :])),
                        joinpath(mean_root, "mask", "mask_$MASK_TAG.nc")); s = Int(MASK_SP)
@@ -1073,7 +1073,7 @@ function draw_pair_maps(panels, title, sub, fname; zoom = nothing, lim = 25, use
          (bb = (minimum(bx) - 0.5, maximum(bx) + 0.5, minimum(by) - 0.5, maximum(by) + 0.5);
           [!sp[i] && bb[1] <= lon[i] <= bb[2] && bb[3] <= lat[i] <= bb[4] && inpoly(lon[i], lat[i], bx, by) for i in CartesianIndices(lon)])
     integ(F) = (ok = rg .& isfinite.(F); sum(F[ok] .* dA[ok]) / 1e9)
-    V = [integ(F) for (_, F) in panels]
+    V = [integ(F) for (_, F) in (Vfrom === nothing ? panels : Vfrom)]   # Vfrom: panels whose integrals go in the titles (e.g. unsmoothed)
     where_ = (use_mask ? "over the mask ($MASK_TXT)" : zoom === nothing ? "outside the $(s)-pt sponge" : "") *
              (zoom === nothing ? "" : (use_mask ? " " : "") * "inside the $ztag grid (black box)")
     grey = use_mask ? "grey: outside the mask" : "grey: $(s)-pt sponge"
@@ -1118,10 +1118,13 @@ end
 # of windows TWIN; > 0: mode n gains. Colour range ±WMF_ANRN_LIM mW m-2 (default: 98th percentile of |A_n|, |R_n| over
 # the mask). Shown and integrated over the analysis mask only (on the shelf the terms blow up).
 # -> anrn_mode<n>_<band>_<mask>_full.png / _zoom<tag>.png
+# folder of a pipeline output: from WMF_ALT_ROOT if it has it (e.g. L72h_ov0.00_noheave: the outputs before the heave
+# correction), else from mean_root. Read at call time, so a script can switch between the two.
+data_dir(name) = (alt = get(ENV, "WMF_ALT_ROOT", ""); !isempty(alt) && isdir(joinpath(alt, name)) ? joinpath(alt, name) : joinpath(mean_root, name))
 function anrn_map(band, ts, n; windows = TWIN)
     F = nothing
     for w in windows, t in ts
-        d = joinpath(mean_root, "$(t)_$band"); f = joinpath(d, first(filter(x -> occursin(@sprintf("_win%03d_", w), x), readdir(d))))
+        d = data_dir("$(t)_$band"); f = joinpath(d, first(filter(x -> occursin(@sprintf("_win%03d_", w), x), readdir(d))))
         X = NCDataset(ds -> dropdims(sum(Float64.(ds["$(t)_$band"].var[:, :, :, n+1]); dims = 3); dims = 3), f)   # Σ_m [m, n]
         F === nothing ? (F = X ./ length(windows)) : (F .+= X ./ length(windows))
     end
@@ -1221,6 +1224,32 @@ function flux_map(band, var, n; windows = TWIN)
     end
     F
 end
+# Gaussian smoothing of a map over the valid points of a mask (normalised: Σ G F m / Σ G m), σ in km along ξ and η
+# (separable, grid spacing from pm, pn per row / column); points outside the mask stay NaN
+function gauss_smooth(F, mk, pm, pn, σkm)
+    ok = mk .& isfinite.(F); X = ifelse.(ok, F, 0.0); W = Float64.(ok)
+    function pass(A, dim)
+        B = similar(A); nx, ny = size(A)
+        if dim == 1
+            for j in 1:ny
+                s = σkm * 1e3 * mean(pm[:, j]); r = ceil(Int, 3s); k = exp.(-0.5 .* ((-r:r) ./ s) .^ 2)
+                for i in 1:nx
+                    a = 0.0; @inbounds for q in -r:r; ii = i + q; 1 <= ii <= nx && (a += k[q+r+1] * A[ii, j]); end; B[i, j] = a
+                end
+            end
+        else
+            for i in 1:nx
+                s = σkm * 1e3 * mean(pn[i, :]); r = ceil(Int, 3s); k = exp.(-0.5 .* ((-r:r) ./ s) .^ 2)
+                for j in 1:ny
+                    a = 0.0; @inbounds for q in -r:r; jj = j + q; 1 <= jj <= ny && (a += k[q+r+1] * A[i, jj]); end; B[i, j] = a
+                end
+            end
+        end
+        B
+    end
+    num = pass(pass(X, 1), 2); den = pass(pass(W, 1), 2)
+    ifelse.(ok, num ./ den, NaN)
+end
 function fig_budget_maps(band = BAND; n = 1)
     mdivF = .-flux_map(band, "divF", n); dEdt = flux_map(band, "dEdt", n); WI = flux_map(band, "WI", n)
     AR = anrn_map(band, ["An1", "An2", "An3", "An4", "An5", "Rn1", "Rn2", "Rn3"], n); GC.gc()
@@ -1230,19 +1259,30 @@ function fig_budget_maps(band = BAND; n = 1)
         d = joinpath(mean_root, "TC_$band"); f = joinpath(d, first(filter(x -> occursin(@sprintf("_win%03d_", w), x), readdir(d))))
         G .+= NCDataset(ds -> Float64.(ds["TC_$band"].var[:, :, 1, n+1]), f) ./ length(TWIN)
     end
-    S = TCall .- G                                                    # Σ_{m≥1} TC[m,n] (TC[n,n] = 0)
+    S = G .- TCall                                                    # Σ_{m≥1} TC[n,m] = −Σ_{m≥1} TC[m,n] (antisymmetric, TC[n,n] = 0): mode n → other modes
     src = AR .+ TCall .+ EC .+ ifelse.(isnan.(WI), 0.0, WI)
     D = dEdt .- mdivF .- src
     lim = parse(Float64, get(ENV, "WMF_BUDMAP_LIM", "25"))
+    σkm = parse(Float64, get(ENV, "WMF_BUDMAP_SMOOTH", "0"))             # Gaussian σ [km]; 0 = no smoothing
+    stag, ssub = "", ""
+    raw = [("", X) for X in (mdivF, G, S, AR, src, D)]                 # unsmoothed: their integrals go in the titles
+    if σkm > 0
+        mk0 = NCDataset(d -> d["mask"][:, :] .== 1, joinpath(mean_root, "mask", "mask_$MASK_TAG.nc"))
+        pm, pn = NCDataset(g -> (Float64.(g["pm"][:, :]), Float64.(g["pn"][:, :])), GRID)
+        mdivF, G, S, AR, src, D = [gauss_smooth(X, mk0, pm, pn, σkm) for X in (mdivF, G, S, AR, src, D)]
+        stag = "_gauss$(round(Int, σkm))km"
+        ssub = "\nGaussian smoothing σ = $(round(Int, σkm)) km over the mask (amplitude left: λ 130 km ×$(@sprintf("%.2f", exp(-2π^2 * σkm^2 / 130^2))), " *
+               "λ 63 km ×$(@sprintf("%.0e", exp(-2π^2 * σkm^2 / 63^2)))); GW: of the unsmoothed maps (smoothing does not keep area integrals)"
+    end
     panels = [("(a) flux convergence −∇·F$n", mdivF), ("(b) generation TC[0,$n]", G),
-              ("(c) scattering Σₘ₌₁¹⁰ TC[m,$n]", S), ("(d) mean flow A$n + R$n", AR),
+              ("(c) mode $n → other modes: Σₘ₌₁¹⁰ TC[$n,m]", S), ("(d) mean flow A$n + R$n", AR),
               ("(e) all sources", src), ("(f) residual D$n", D)]
     for zoom in (nothing, true)
         V = draw_pair_maps(panels, "Mode-$n energy budget, $band, mean of windows $(first(TWIN))–$(last(TWIN))",
                            "dE$n/dt = −∇·F$n + A$n + R$n + Σₘ TC[m,$n] + EC + WI + D$n;  all terms Σ over m = 0–10;  TC[m,n] = from mode m into mode n\n" *
                            "red: mode $n gains, blue: mode $n loses (D < 0: dissipation);  EC = Σₘ (EC1+EC2+EC3)[m,$n] (three-way), WI: wind work\n" *
-                           "(b) barotropic → mode $n;  (c) modes 1–10 → mode $n;  (e) all sources = A$n + R$n + Σₘ₌₀¹⁰ TC[m,$n] + EC + WI\n(f) D$n = dE$n/dt + ∇·F$n − (e): dissipation + unresolved transfers + errors;  (e) ≈ −(a) where dE/dt and D are small",
-                           "budget_maps_mode$(n)_$(band)_$(MASK_TAG)"; zoom, lim, use_mask = true, ncol = 3)
+                           "(b) barotropic → mode $n;  (c) mode $n → modes 1–10 (red: mode $n loses to them, as Siyanbola et al.);  (e) all sources = A$n + R$n + Σₘ₌₀¹⁰ TC[m,$n] + EC + WI\n(f) D$n = dE$n/dt + ∇·F$n − (e): dissipation + unresolved transfers + errors;  (e) ≈ −(a) where dE/dt and D are small" * ssub,
+                           "budget_maps_mode$(n)_$(band)_$(MASK_TAG)$(stag)"; zoom, lim, use_mask = true, ncol = 3, Vfrom = raw)
         @printf("%s mode %d, %s [GW]: -divF %.3f  TC0 %.3f  scat %.3f  A+R %.3f  sources %.3f  D %.3f\n", band, n,
                 zoom === nothing ? "full" : "zoom", V...)
         GC.gc()
@@ -1465,6 +1505,9 @@ end
 #   mode n    <f>_nvar  = ⟨H f_n²⟩ (mode n's share; ∫ φm φn dz = H δmn, so the modes add up to the original)
 # maps: original, mode 1, Σ modes 1–4, Σ modes 1–10 (log10, one colour scale per field); subtitle: % of the original,
 # area integral over the mask (and the median of the point-wise ratio). -> modesum_<band>_<mask>.png
+# p_n of step 9 with the heave correction (WMF_P_HEAVE=1): attribute heave_correction of the window files
+heave_corrected(band) = (d = joinpath(mean_root, "p_n_$band"); f = joinpath(d, first(filter(x -> endswith(x, ".nc"), readdir(d))));
+                         NCDataset(ds -> get(ds.attrib, "heave_correction", "none") != "none", f))
 function fig_mode_sum(band = BAND; nmode = 10)
     lon, lat, h = NCDataset(g -> (g["lon_rho"][:, :], g["lat_rho"][:, :], g["h"][:, :]), GRID)
     mk, dA, sp = NCDataset(d -> (d["mask"][:, :] .== 1, Float64.(d["dA"][:, :]), (d["sponge"][:, :] .== 1) .| (d["edge"][:, :] .== 1)),
@@ -1476,7 +1519,8 @@ function fig_mode_sum(band = BAND; nmode = 10)
     Label(fig[0, 1:5], "Baroclinic signal held by the modes, $band, mean of windows $(first(TWIN))–$(last(TWIN))"; halign = :left, font = :bold, fontsize = 11)
     Label(fig[1, 1:5], "original: ⟨∫ f_bc² dz⟩ (depth-integrated baroclinic variance);  modes: Σₙ ⟨H fₙ²⟩ (∫φₘφₙ dz = H δₘₙ, so all modes add up to the original)\n" *
           "% = area integral over the mask ($MASK_TXT) / original;  med = median over the mask of the point-wise ratio\n" *
-          "grey: outside the mask (sponge, shelf, land);  log10 colour scale per row";
+          "grey: outside the mask (sponge, shelf, land);  log10 colour scale per row" *
+          (heave_corrected(band) ? "\np: modes heave-corrected (pₙ − Kₙ ζ_wave), original not: the barotropic heave left in p_bc is not held by the modes" : "");
           halign = :left, justification = :left, fontsize = 8, color = INK2)
     println("$band, mask $MASK_TAG: share of the baroclinic variance (area integral over the mask | median point-wise ratio)")
     for (r, (f, ttl, unit)) in enumerate(fields)

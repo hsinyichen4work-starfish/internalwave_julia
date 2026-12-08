@@ -19,7 +19,7 @@ const OMEGA = 2π / (12.4206 * 3600)
 const HMIN_FFT = parse(Float64, get(ENV, "WMF_FFT_HMIN", "1000"))
 const KMAX = parse(Float64, get(ENV, "WMF_FFT_KMAX", "2.0"))         # plot range, cycles per 100 km
 
-winfile(dir, w) = (d = joinpath(mean_root, dir); joinpath(d, first(filter(x -> occursin(@sprintf("_win%03d_", w), x), readdir(d)))))
+winfile(dir, w) = (d = data_dir(dir); joinpath(d, first(filter(x -> occursin(@sprintf("_win%03d_", w), x), readdir(d)))))
 
 # complex M2 amplitude of p_1 (mean + cos + sin fit)
 function p1_amp(band, w)
