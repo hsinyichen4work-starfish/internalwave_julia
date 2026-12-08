@@ -1709,10 +1709,11 @@ end
 # percentile). The whole ocean is shown (sponge not masked); land grey.
 # -> meanflow_surface_windows_full/zoom<grid>.png (windows 1-10 + 30-day mean), meanflow_surface_30d_full/zoom<grid>.png
 const SPEED_CMAP = Makie.to_colormap(:amp)[1:round(Int, 0.62 * end)]     # white -> medium red: black arrows stay visible
-function fig_meanflow_surface()
-    lon, lat, h, ang, mr = NCDataset(g -> (mod.(Float64.(g["lon_rho"][:, :]), 360), Float64.(g["lat_rho"][:, :]), Float64.(g["h"][:, :]),
-                                           Float64.(g["angle"][:, :]), g["mask_rho"][:, :] .== 1), GRID)
-    nx, ny = size(lon)
+# window-mean U, V at the top s-level, at rho points, east / north: ue, vn (nx, ny, nwin + 1; the last = mean of all windows),
+# NaN on land; t0 = window starts
+function surface_uv()
+    ang, mr = NCDataset(g -> (Float64.(g["angle"][:, :]), g["mask_rho"][:, :] .== 1), GRID)
+    nx, ny = size(ang)
     fs(v) = (d = joinpath(mean_root, v); [joinpath(d, f) for f in sort(filter(f -> endswith(f, ".nc"), readdir(d)))])
     fu, fv = fs("U"), fs("V"); nw = length(fu)
     t0 = [DateTime(match(r"_(\d{8}T\d{2})\.nc$", f)[1], dateformat"yyyymmddTHH") for f in fu]
@@ -1727,6 +1728,12 @@ function fig_meanflow_surface()
     end
     ue[:, :, end] .= dropdims(sum(ue[:, :, 1:nw]; dims = 3); dims = 3) ./ nw
     vn[:, :, end] .= dropdims(sum(vn[:, :, 1:nw]; dims = 3); dims = 3) ./ nw
+    return ue, vn, t0, nw
+end
+function fig_meanflow_surface()
+    lon, lat, h, mr = NCDataset(g -> (mod.(Float64.(g["lon_rho"][:, :]), 360), Float64.(g["lat_rho"][:, :]), Float64.(g["h"][:, :]),
+                                      g["mask_rho"][:, :] .== 1), GRID)
+    ue, vn, t0, nw = surface_uv()
     sp = hypot.(ue, vn)
     smax = round(quantile(filter(isfinite, sp[:, :, 1:nw]), 0.99); sigdigits = 1)        # m s-1: colour top and arrow cap
     @printf("surface speed: 99th percentile %.2f m/s, max %.2f m/s\n", smax, maximum(filter(isfinite, sp)))
@@ -1781,3 +1788,119 @@ function fig_meanflow_surface()
     end
 end
 "msurf" in FIGS && fig_meanflow_surface()
+
+# ---------------------------------------------------------------- budget terms with the surface mean flow
+# 2 x 3 maps, time mean of TWIN, budget terms over the mask (as fig_budget_maps; WMF_BUDMAP_SMOOTH: Gaussian σ km, GW of
+# the unsmoothed maps): (a) −∇·F_n, (b) A_n + R_n, (c) R_n1, (d) R_n2 [mW m-2], (e) surface relative vorticity ζ/f,
+# (f) surface speed + arrows. Surface: top s-level of the window-mean U, V, mean of the windows TWIN. Black contours on
+# (a)-(e): surface speed WMF_SPEED_LEVELS m s-1. -> budget_speed_mode<n>_<band>_<mask>[_gauss<σ>km]_<full|zoom<tag>>.png
+const SPEED_LEVELS = parse.(Float64, split(get(ENV, "WMF_SPEED_LEVELS", "0.5,0.75,1.0"), ","))
+# ζ = pm pn [∂ξ(v/pn) − ∂η(u/pm)] at psi points from the grid-component u (nx-1, ny), v (nx, ny-1), then to rho points
+# (mean of the 4 psi corners; NaN on the outer rows and next to land)
+function surface_vorticity(windows = TWIN)
+    pm, pn, mr = NCDataset(g -> (Float64.(g["pm"][:, :]), Float64.(g["pn"][:, :]), g["mask_rho"][:, :] .== 1), GRID)
+    fs(v) = (d = joinpath(mean_root, v); [joinpath(d, f) for f in sort(filter(f -> endswith(f, ".nc"), readdir(d)))])
+    fu, fv = fs("U"), fs("V")
+    u = sum(NCDataset(d -> Float64.(d["U"].var[:, :, end, 1]), fu[w]) for w in windows) ./ length(windows)
+    v = sum(NCDataset(d -> Float64.(d["V"].var[:, :, end, 1]), fv[w]) for w in windows) ./ length(windows)
+    nx, ny = size(pm)
+    pm_u = (pm[1:end-1, :] .+ pm[2:end, :]) ./ 2; pn_v = (pn[:, 1:end-1] .+ pn[:, 2:end]) ./ 2
+    pp = (pm .* pn); pp_psi = (pp[1:end-1, 1:end-1] .+ pp[2:end, 1:end-1] .+ pp[1:end-1, 2:end] .+ pp[2:end, 2:end]) ./ 4
+    vp = v ./ pn_v; up = u ./ pm_u
+    zp = pp_psi .* ((vp[2:end, :] .- vp[1:end-1, :]) .- (up[:, 2:end] .- up[:, 1:end-1]))          # (nx-1, ny-1)
+    wet = mr[1:end-1, 1:end-1] .& mr[2:end, 1:end-1] .& mr[1:end-1, 2:end] .& mr[2:end, 2:end]
+    zp = ifelse.(wet, zp, NaN)
+    z = fill(NaN, nx, ny)
+    z[2:end-1, 2:end-1] .= (zp[1:end-1, 1:end-1] .+ zp[2:end, 1:end-1] .+ zp[1:end-1, 2:end] .+ zp[2:end, 2:end]) ./ 4
+    z
+end
+function fig_budget_speed(band = BAND; n = 1)
+    mdivF = .-flux_map(band, "divF", n)
+    AR = anrn_map(band, ["An1", "An2", "An3", "An4", "An5", "Rn1", "Rn2", "Rn3"], n); GC.gc()
+    R1 = anrn_map(band, ["Rn1"], n); R2 = anrn_map(band, ["Rn2"], n); GC.gc()
+    terms = [("(a) flux convergence −∇·F$n", mdivF), ("(b) mean flow A$n + R$n", AR),
+             ("(c) Rn1 (horizontal shear)", R1), ("(d) Rn2 (vertical shear)", R2)]
+    mf = joinpath(mean_root, "mask", "mask_$MASK_TAG.nc")
+    mk, dA = NCDataset(d -> (d["mask"][:, :] .== 1, Float64.(d["dA"][:, :])), mf)
+    lon, lat, h, f, mr, pm, pn = NCDataset(g -> (mod.(Float64.(g["lon_rho"][:, :]), 360), Float64.(g["lat_rho"][:, :]), Float64.(g["h"][:, :]),
+                                                 Float64.(g["f"][:, :]), g["mask_rho"][:, :] .== 1, Float64.(g["pm"][:, :]), Float64.(g["pn"][:, :])), GRID)
+    raw = [F for (_, F) in terms]
+    σkm = parse(Float64, get(ENV, "WMF_BUDMAP_SMOOTH", "0")); stag, ssub = "", ""
+    if σkm > 0
+        terms = [(t, gauss_smooth(F, mk, pm, pn, σkm)) for (t, F) in terms]
+        stag = "_gauss$(round(Int, σkm))km"
+        ssub = "\n(a)–(d) Gaussian-smoothed, σ = $(round(Int, σkm)) km over the mask (GW: of the unsmoothed maps)"
+    end
+    ue, vn, _, _ = surface_uv()
+    um = dropdims(sum(ue[:, :, TWIN]; dims = 3); dims = 3) ./ length(TWIN)
+    vm = dropdims(sum(vn[:, :, TWIN]; dims = 3); dims = 3) ./ length(TWIN)
+    spd = hypot.(um, vm); ue = vn = nothing; GC.gc()
+    spdm = ifelse.(mk, spd, NaN)                                      # contours over the mask only (no shelf clutter)
+    ζf = ifelse.(mk .& (abs.(lat) .>= 1), surface_vorticity() ./ f, NaN)   # f → 0 at the equator: |lat| < 1° left out
+    smax = round(quantile(filter(isfinite, spd), 0.99); sigdigits = 1)
+    zlim = round(quantile(abs.(filter(isfinite, ζf[mk])), 0.98); sigdigits = 1)
+    @printf("surface mean (windows %d-%d): speed 99th pct %.2f m/s; |ζ/f| 98th pct over the mask %.2f\n", first(TWIN), last(TWIN), smax, zlim)
+    lim = parse(Float64, get(ENV, "WMF_BUDMAP_LIM", "25"))
+    bx, by = grid_outline(ZOOM_GRID); ztag = replace(splitext(basename(ZOOM_GRID))[1], "roms_grd_" => "")
+    for zoom in (false, true)
+        rg = zoom ? (bb = (minimum(bx) - 0.5, maximum(bx) + 0.5, minimum(by) - 0.5, maximum(by) + 0.5);
+                     [mk[i] && bb[1] <= lon[i] <= bb[2] && bb[3] <= lat[i] <= bb[4] && inpoly(lon[i], lat[i], bx, by) for i in CartesianIndices(lon)]) : mk
+        integ(F) = (ok = rg .& isfinite.(F); sum(F[ok] .* dA[ok]) / 1e9)
+        V = integ.(raw)
+        fig = Figure(; figkw(22, 18.5)..., backgroundcolor = :white)
+        Label(fig[0, 1:3], "Mode-$n budget terms and the surface mean flow, $band, mean of windows $(first(TWIN))–$(last(TWIN))";
+              halign = :left, font = :bold, fontsize = 11)
+        Label(fig[1, 1:3], "(a)–(d) red: mode $n gains, blue: mode $n loses;\nGW: area integral over the mask ($MASK_TXT)" *
+              (zoom ? " inside the $ztag grid (black box)" : "") * ssub * "\n" *
+              "(e), (f) top s-level of the window-mean U, V (mean of windows $(first(TWIN))–$(last(TWIN)));  (e) ζ = ∂v/∂x − ∂u/∂y, f local, over the mask, |lat| ≥ 1°\n(f) arrows every $(zoom ? 22 : 34) points, capped at $smax m s⁻¹\n" *
+              "black contours: surface speed " * join(SPEED_LEVELS, ", ") * " m s⁻¹ over the mask;  grey: h = 200, 1000, 3000 m" * (zoom ? ", green: 3500 m" : "") *
+              ";  grey fill: outside the mask (a–e), land (f)"; halign = :left, justification = :left, fontsize = 8, color = INK2)
+        function base!(r, c, ttl)
+            ax = topdown_axis(fig[1 + r, c]; title = ttl, titlealign = :left, titlesize = 9.5,
+                              xlabel = r == 2 ? "Longitude" : "", xticklabelsvisible = r == 2, ylabel = c == 1 ? "Latitude" : "",
+                              yticklabelsvisible = c == 1, xticklabelsize = 8, yticklabelsize = 8, xlabelsize = 9, ylabelsize = 9)
+            ax
+        end
+        function deco!(ax; speed = true)
+            contour!(ax, lon, lat, h; levels = [200, 1000, 3000], color = (:black, 0.3), linewidth = 0.4)
+            zoom && contour!(ax, lon, lat, h; levels = [3500], color = colorant"#00a651", linewidth = 0.5)
+            speed && contour!(ax, lon, lat, spdm; levels = SPEED_LEVELS, color = :black, linewidth = 0.8, labels = true, labelsize = 6.5,
+                              labelformatter = x -> @sprintf("%.2g", x))
+            lines!(ax, bx, by; color = :black, linewidth = 1)
+            zoom ? (add_moorings_typed!(ax); limits!(ax, minimum(bx) - 0.1, maximum(bx) + 0.1, minimum(by) - 0.1, maximum(by) + 0.1)) :
+                   add_moorings!(ax; ms = 2.5, alpha = 0.5)
+        end
+        hb = nothing
+        for (k, (t, F)) in enumerate(terms)
+            r, c = k <= 3 ? (1, k) : (2, 1)
+            ax = base!(r, c, t * @sprintf("\n%.2f GW", V[k]))
+            hb = plot_curvilinear!(ax, lon, lat, ifelse.(mk, 1e3 .* F, NaN); colormap = Reverse(:RdBu), colorrange = (-lim, lim),
+                                   nan_color = RGBf(0.86, 0.86, 0.86), highclip = colorant"#67001f", lowclip = colorant"#053061")
+            deco!(ax)
+        end
+        ax = base!(2, 2, "(e) surface vorticity ζ/f\n ")
+        hz = plot_curvilinear!(ax, lon, lat, ζf; colormap = Reverse(:PuOr), colorrange = (-zlim, zlim), nan_color = RGBf(0.86, 0.86, 0.86),
+                               highclip = Makie.to_colormap(Reverse(:PuOr))[end], lowclip = Makie.to_colormap(Reverse(:PuOr))[1])
+        deco!(ax)
+        st = zoom ? 22 : 34
+        ax = base!(2, 3, "(f) surface speed and velocity\n ")
+        hs = plot_curvilinear!(ax, lon, lat, spd; colormap = SPEED_CMAP, colorrange = (0, smax), nan_color = RGBf(0.86, 0.86, 0.86),
+                               highclip = SPEED_CMAP[end])
+        inb(i) = !zoom || (minimum(bx) - 0.1 <= lon[i] <= maximum(bx) + 0.1 && minimum(by) - 0.1 <= lat[i] <= maximum(by) + 0.1)
+        I = [i for i in CartesianIndices(lon)[1:st:end, 1:st:end] if mr[i] && isfinite(um[i]) && inb(i)]
+        ls = 0.9 * st * 2.7 / 111 / smax; cap = [min(1, smax / max(spd[i], eps())) for i in I]
+        arrows2d!(ax, lon[I], lat[I], cap .* ls .* um[I], cap .* ls .* vm[I]; color = :black, shaftwidth = 0.6, minshaftlength = 1.5,
+                  tipwidth = 3, tiplength = 2.5)
+        deco!(ax; speed = false)
+        Colorbar(fig[4, 1], hb; vertical = false, flipaxis = false, label = "(a)–(d) mW m⁻²", labelsize = 8.5, ticklabelsize = 7.5,
+                 height = 7, width = Relative(0.85))
+        Colorbar(fig[4, 2], hz; vertical = false, flipaxis = false, label = "(e) ζ/f", labelsize = 8.5, ticklabelsize = 7.5,
+                 height = 7, width = Relative(0.85))
+        Colorbar(fig[4, 3], hs; vertical = false, flipaxis = false, label = "(f) speed (m s⁻¹)",
+                 labelsize = 8.5, ticklabelsize = 7.5, height = 7, width = Relative(0.85))
+        colgap!(fig.layout, 6); rowgap!(fig.layout, 4)
+        savefig("budget_speed_mode$(n)_$(band)_$(MASK_TAG)$(stag)" * (zoom ? "_zoom$(ztag).png" : "_full.png"), fig)
+        @printf("%s mode %d, %s [GW]: -divF %.3f  A+R %.3f  Rn1 %.3f  Rn2 %.3f\n", band, n, zoom ? "zoom" : "full", V...)
+    end
+end
+"budspeed" in FIGS && foreach(n -> fig_budget_speed(; n), parse.(Int, split(get(ENV, "WMF_ANRN_MODES", "1"), ",")))
