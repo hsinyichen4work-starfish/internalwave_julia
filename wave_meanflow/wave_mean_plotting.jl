@@ -1213,15 +1213,14 @@ end
 # ---------------------------------------------------------------- Fig 13e2: mode-n scattering to other baroclinic modes
 # 2 x 2, time mean of TWIN, sign "mode n → other modes" (red: mode n loses to modes m ≠ 0, n; as Siyanbola et al.):
 # (a) Σ_{m≠0,n} TC[n,m]   (b) −A_n anti, m ≠ 0, n   (c) −R_n anti, m ≠ 0, n   (anti: Σ (X[m,n] − X[n,m])/2, as fig_anrn_parts)
-# (d) area integral of (a)-(c) by depth class (shelf h < 150 m, slope 150-3000 m, deep > 3000 m, as ke_spectrum_area.jl)
-# over the wet points outside the sponge (full / inside the zoom grid), as % of the energy input
+# (d) area integral of (a)-(c) by depth class (slope 200-3000 m, deep > 3000 m) over the analysis mask (h ≥ 200 m outside
+# the sponge, as the budget maps; the shelf is left out: the decomposition breaks down there) (full / inside the zoom grid),
+# as % of the energy input
 # TC[0,n]⁺ + WI_n⁺ + (−∇·F_n)⁺ (pointwise positive parts of the time-mean maps), with the area mean in mW m-2.
-# -> scatter_regions_mode<n>_<band>_<full|zoom<tag>>.png / .txt
-# WMF_SCAT_HMIN: shallowest h of the shelf class (the decomposition breaks down at the coast); the maps are cached in
-# meanflowdata/<L>/scatter_cache/ (WMF_SCAT_RECOMPUTE=1 to redo).
-const SCAT_HMIN = parse(Float64, get(ENV, "WMF_SCAT_HMIN", "50"))
-const SCAT_CLASSES = [("shelf", SCAT_HMIN > 0 ? "shelf\n$(round(Int, SCAT_HMIN))–150 m" : "shelf\nh < 150 m", SCAT_HMIN, 150.0),
-                      ("slope", "slope\n150–3000 m", 150.0, 3000.0), ("deep", "deep\nh > 3000 m", 3000.0, Inf)]
+# -> scatter_regions_mode<n>_<band>_<full|zoom<tag>>.png / .txt;  lo, hi (WMF_PLOT_FIGS=scatterlh, WMF_SCAT_LH, default 1-4:5-10
+# and 1-2:3-4): from the low modes lo to the high modes hi -> scatter_regions_modes1-4to5-10_<band>_...
+# The maps are cached in meanflowdata/<L>/scatter_cache/ (WMF_SCAT_RECOMPUTE=1 to redo).
+const SCAT_CLASSES = [("slope", "slope\n200–3000 m", 200.0, 3000.0), ("deep", "deep\nh > 3000 m", 3000.0, Inf)]
 function scatter_maps(band, n)
     cf = joinpath(mean_root, "scatter_cache", "scatter_mode$(n)_$(band).jls")
     isfile(cf) && get(ENV, "WMF_SCAT_RECOMPUTE", "0") != "1" && return deserialize(cf)
@@ -1239,23 +1238,61 @@ function scatter_maps(band, n)
     mkpath(dirname(cf)); serialize(cf, (Tsc, Asc, Rsc, G, WI, mdivF))
     (Tsc, Asc, Rsc, G, WI, mdivF)
 end
-function fig_scatter_regions(band = BAND; n = 1)
-    Tsc, Asc, Rsc, G, WI, mdivF = scatter_maps(band, n)
+# modes lo → modes hi (e.g. 1:4 → 5:10): X_lh = Σ_{n∈lo, m∈hi} (X[n,m] − X[m,n])/2, X[m,n]: gain of mode n from mode m
+# (> 0: the low modes lose to the high modes; TC antisymmetric, so for TC = Σ TC[n,m]); input Σ_{n∈lo} of the positive parts.
+function scatter_maps_lh(band, lo, hi)
+    cf = joinpath(mean_root, "scatter_cache", "scatter_modes$(first(lo))-$(last(lo))to$(first(hi))-$(last(hi))_$(band).jls")
+    isfile(cf) && get(ENV, "WMF_SCAT_RECOMPUTE", "0") != "1" && return deserialize(cf)
+    li, hj = lo .+ 1, hi .+ 1; nw = length(TWIN)
+    function lh(ts)
+        F = nothing
+        for w in TWIN, t in ts
+            d = data_dir("$(t)_$band"); f = joinpath(d, first(filter(x -> occursin(@sprintf("_win%03d_", w), x), readdir(d))))
+            X = NCDataset(f) do ds
+                v = ds["$(t)_$band"].var
+                (dropdims(sum(Float64.(v[:, :, li, hj]); dims = (3, 4)); dims = (3, 4)) .-
+                 dropdims(sum(Float64.(v[:, :, hj, li]); dims = (3, 4)); dims = (3, 4))) ./ 2
+            end
+            F === nothing ? (F = X ./ nw) : (F .+= X ./ nw)
+        end
+        GC.gc(); F
+    end
+    Tsc = lh(["TC"]); Asc = lh(["An1", "An2", "An3", "An4", "An5"]); Rsc = lh(["Rn1", "Rn2", "Rn3"])
     pos(x) = isfinite(x) ? max(x, 0.0) : 0.0
-    Ein = pos.(G) .+ pos.(WI) .+ pos.(mdivF)
+    Ein = zeros(size(Tsc))
+    for n in lo
+        G = zeros(size(Tsc))
+        for w in TWIN
+            d = joinpath(mean_root, "TC_$band"); f = joinpath(d, first(filter(x -> occursin(@sprintf("_win%03d_", w), x), readdir(d))))
+            G .+= NCDataset(ds -> Float64.(ds["TC_$band"].var[:, :, 1, n+1]), f) ./ nw
+        end
+        Ein .+= pos.(G) .+ pos.(flux_map(band, "WI", n)) .+ pos.(.-flux_map(band, "divF", n))
+    end
+    mkpath(dirname(cf)); serialize(cf, (Tsc, Asc, Rsc, Ein))
+    (Tsc, Asc, Rsc, Ein)
+end
+function fig_scatter_regions(band = BAND; n = 1, lo = nothing, hi = 5:10)
+    pos(x) = isfinite(x) ? max(x, 0.0) : 0.0
+    if lo === nothing
+        Tsc, Asc, Rsc, G, WI, mdivF = scatter_maps(band, n)
+        Ein = pos.(G) .+ pos.(WI) .+ pos.(mdivF)
+    else
+        Tsc, Asc, Rsc, Ein = scatter_maps_lh(band, lo, hi)
+    end
+    L, H = lo === nothing ? ("", "") : ("$(first(lo))–$(last(lo))", "$(first(hi))–$(last(hi))")
     lon, lat, h, mr = NCDataset(g -> (mod.(Float64.(g["lon_rho"][:, :]), 360), Float64.(g["lat_rho"][:, :]), Float64.(g["h"][:, :]),
                                       g["mask_rho"][:, :] .== 1), GRID)
-    sp, dA = NCDataset(d -> ((d["sponge"][:, :] .== 1) .| (d["edge"][:, :] .== 1), Float64.(d["dA"][:, :])),
-                       joinpath(mean_root, "mask", "mask_$MASK_TAG.nc"))
-    ok0 = mr .& .!sp
+    ok0, dA = NCDataset(d -> (d["mask"][:, :] .== 1, Float64.(d["dA"][:, :])), joinpath(mean_root, "mask", "mask_$MASK_TAG.nc"))
     bx, by = grid_outline(ZOOM_GRID); ztag = replace(splitext(basename(ZOOM_GRID))[1], "roms_grd_" => "")
     lim = parse(Float64, get(ENV, "WMF_SCAT_LIM", "10")); plim = parse(Float64, get(ENV, "WMF_SCAT_PLIM", "50"))
-    maps = [("(a) TC: Σₘ≠₀,$n TC[$n,m]", Tsc), ("(b) A$n anti, m ≠ 0, $n  (× −1)", Asc), ("(c) R$n anti, m ≠ 0, $n  (× −1)", Rsc)]
-    cols = ["TC$(n)m", "A$(n) asym", "R$(n) asym"]
+    maps = lo === nothing ?
+        [("(a) TC: Σₘ≠₀,$n TC[$n,m]", Tsc), ("(b) A$n anti, m ≠ 0, $n  (× −1)", Asc), ("(c) R$n anti, m ≠ 0, $n  (× −1)", Rsc)] :
+        [("(a) TC: modes $L → modes $H", Tsc), ("(b) A asym: modes $L → modes $H", Asc), ("(c) R asym: modes $L → modes $H", Rsc)]
+    cols = lo === nothing ? ["TC$(n)m", "A$(n) asym", "R$(n) asym"] : ["TC", "A asym", "R asym"]
     for zoom in (false, true)
         rg = zoom ? (bb = (minimum(bx) - 0.5, maximum(bx) + 0.5, minimum(by) - 0.5, maximum(by) + 0.5);
                      [ok0[i] && bb[1] <= lon[i] <= bb[2] && bb[3] <= lat[i] <= bb[4] && inpoly(lon[i], lat[i], bx, by) for i in CartesianIndices(lon)]) : ok0
-        P = zeros(3, 3); M = zeros(3, 3); Ein_r = zeros(3); area = zeros(3)
+        nr = length(SCAT_CLASSES); P = zeros(nr, 3); M = zeros(nr, 3); Ein_r = zeros(nr); area = zeros(nr)
         for (r, (_, _, h0, h1)) in enumerate(SCAT_CLASSES)
             c = rg .& (h .>= h0) .& (h .< h1)
             area[r] = sum(dA[c]); Ein_r[r] = sum(Ein[c] .* dA[c])
@@ -1264,59 +1301,63 @@ function fig_scatter_regions(band = BAND; n = 1)
                 P[r, k] = 100 * I / Ein_r[r]; M[r, k] = 1e3 * I / area[r]
             end
         end
-        fig = Figure(; figkw(20, 18)..., backgroundcolor = :white)
-        Label(fig[0, 1:3], "Mode-$n energy scattering to the other baroclinic modes (m ≠ 0, $n), $band, mean of windows $(first(TWIN))–$(last(TWIN))";
+        fig = Figure(; figkw(20, 17)..., backgroundcolor = :white)
+        Label(fig[0, 1:3], (lo === nothing ? "Mode-$n energy scattering to the other baroclinic modes (m ≠ 0, $n)" :
+                            "Energy scattering from the low modes $L to the high modes $H") * ", $band, mean of windows $(first(TWIN))–$(last(TWIN))";
               halign = :left, font = :bold, fontsize = 11)
-        Label(fig[1, 1:3], "sign: mode $n → other modes (red: mode $n loses to modes m ≠ 0, $n)\nanti: Σₘ (X[m,$n] − X[$n,m])/2, X = An1+…+An5 or Rn1+Rn2+Rn3, shown × −1\n" *
-              "(d) area integral per depth class over the wet points outside the $(Int(MASK_SP))-pt sponge" * (zoom ? " inside the $ztag grid (black box)" : "") *
-              "\nas % of the energy input TC[0,$n]⁺ + WI$(n)⁺ + (−∇·F$n)⁺ (⁺: positive part of the time-mean map);  in brackets: area mean, mW m⁻²\n" *
-              "contours: h = " * (SCAT_HMIN > 0 ? "$(round(Int, SCAT_HMIN)), " : "") * "150, 3000 m (class edges);  grey: land, sponge" *
-              (SCAT_HMIN > 0 ? ", h < $(round(Int, SCAT_HMIN)) m" : "");
+        Label(fig[1, 1:3], (lo === nothing ?
+              "> 0 (red): forward, low → high (mode $n loses to modes m ≠ 0, $n, i.e. higher modes for n = 1);  < 0 (blue): backward\nanti: Σₘ (X[m,$n] − X[$n,m])/2, X = An1+…+An5 or Rn1+Rn2+Rn3, shown × −1\n" :
+              "> 0 (red): forward, low → high (modes $L lose to modes $H);  < 0 (blue): backward\nΣ over n = $L, m = $H of (X[n,m] − X[m,n])/2, X[m,n]: gain of mode n from mode m;  " *
+              "X = TC, An1+…+An5 or Rn1+Rn2+Rn3\n") *
+              "(d) area integral per depth class over the mask ($MASK_TXT)" * (zoom ? " inside the $ztag grid (black box)" : "") *
+              "\nas % of the energy input " * (lo === nothing ? "TC[0,$n]⁺ + WI$(n)⁺ + (−∇·F$n)⁺" : "Σ over n = $L of (TC[0,n]⁺ + WIₙ⁺ + (−∇·Fₙ)⁺)") *
+              " (⁺: positive part of the time-mean map);  in brackets: area mean, mW m⁻²\n" *
+              "contours: h = 200, 3000 m (class edges);  grey: outside the mask";
               halign = :left, justification = :left, fontsize = 8, color = INK2)
         hm = nothing
         for (k, (ttl, F)) in enumerate(maps)
             r, c = k <= 2 ? (2, k) : (3, 1)
-            V = (okc = rg .& (h .>= SCAT_HMIN) .& isfinite.(F); sum(F[okc] .* dA[okc]) / 1e9)
+            V = (okc = rg .& isfinite.(F); sum(F[okc] .* dA[okc]) / 1e9)
             ax = topdown_axis(fig[r, c]; title = ttl * @sprintf("\n%.2f GW", V), titlealign = :left, titlesize = 10,
                               xlabel = r == 3 ? "Longitude" : "", ylabel = c == 1 ? "Latitude" : "", yticklabelsvisible = c == 1,
                               xticklabelsize = 8, yticklabelsize = 8, xlabelsize = 9, ylabelsize = 9)
-            hm = plot_curvilinear!(ax, lon, lat, ifelse.(ok0 .& (h .>= SCAT_HMIN), 1e3 .* F, NaN); colormap = Reverse(:RdBu), colorrange = (-lim, lim),
+            hm = plot_curvilinear!(ax, lon, lat, ifelse.(ok0, 1e3 .* F, NaN); colormap = Reverse(:RdBu), colorrange = (-lim, lim),
                                    nan_color = RGBf(0.86, 0.86, 0.86), highclip = colorant"#67001f", lowclip = colorant"#053061")
-            contour!(ax, lon, lat, h; levels = SCAT_HMIN > 0 ? [SCAT_HMIN, 150, 3000] : [150, 3000], color = (:black, 0.6), linewidth = 0.6)
+            contour!(ax, lon, lat, h; levels = [200, 3000], color = (:black, 0.6), linewidth = 0.6)
             lines!(ax, bx, by; color = :black, linewidth = 1)
             zoom ? (add_moorings_typed!(ax); limits!(ax, minimum(bx) - 0.1, maximum(bx) + 0.1, minimum(by) - 0.1, maximum(by) + 0.1)) :
                    add_moorings!(ax; ms = 2.5, alpha = 0.5)
         end
         Colorbar(fig[2, 3], hm; label = "(a)–(c) mW m⁻²", labelsize = 9, ticklabelsize = 8, width = 8)
-        ax = Axis(fig[3, 2]; title = "(d) scattering / energy input, by depth class", titlealign = :left, titlesize = 10,
-                  xticks = (1:3, cols), yticks = (1:3, [c[2] for c in SCAT_CLASSES]), yreversed = true,
+        ax = Axis(fig[3, 2]; title = "(d) scattering / energy input, by depth class\n> 0: forward (low → high), < 0: backward", titlealign = :left, titlesize = 10,
+                  xticks = (1:3, cols), yticks = (1:nr, [c[2] for c in SCAT_CLASSES]), yreversed = true,
                   xticklabelsize = 9, yticklabelsize = 8.5, xgridvisible = false, ygridvisible = false)
-        hp = heatmap!(ax, 1:3, 1:3, permutedims(P); colormap = Reverse(:RdBu), colorrange = (-plim, plim),
+        hp = heatmap!(ax, 1:3, 1:nr, permutedims(P); colormap = Reverse(:RdBu), colorrange = (-plim, plim),
                       highclip = colorant"#67001f", lowclip = colorant"#053061")
-        for r in 1:3, k in 1:3
+        for r in 1:nr, k in 1:3
             text!(ax, k, r; text = @sprintf("%.1f %%\n(%.2g)", P[r, k], M[r, k]), align = (:center, :center), fontsize = 9,
                   color = abs(P[r, k]) > 0.6plim ? :white : INK)
         end
         Colorbar(fig[3, 3], hp; label = "% of energy input", labelsize = 9, ticklabelsize = 8, width = 8)
         colgap!(fig.layout, 8); rowgap!(fig.layout, 4)
-        fname = "scatter_regions_mode$(n)_$(band)" * (zoom ? "_zoom$(ztag)" : "_full")
+        fname = (lo === nothing ? "scatter_regions_mode$(n)_$(band)" : "scatter_regions_modes$(first(lo))-$(last(lo))to$(first(hi))-$(last(hi))_$(band)") *
+                (zoom ? "_zoom$(ztag)" : "_full")
         savefig(fname * ".png", fig)
         open(joinpath(fig_dir, fname * ".txt"), "w") do io
-            println(io, "# mode $n scattering to modes m ≠ 0,$n, $band, windows $(first(TWIN))-$(last(TWIN)), " * (zoom ? "inside $ztag" : "full domain") *
-                    ", wet outside the sponge; sign: mode $n loses > 0")
+            println(io, (lo === nothing ? "# mode $n scattering to modes m ≠ 0,$n" : "# modes $L → modes $H") * ", $band, windows $(first(TWIN))-$(last(TWIN)), " * (zoom ? "inside $ztag" : "full domain") *
+                    ", over the mask $MASK_TAG; > 0: forward (low → high), < 0: backward")
             println(io, "# class  area[km2]  input[GW]  |  % of input: TC  A_asym  R_asym  |  area mean [mW m-2]: TC  A_asym  R_asym")
             for (r, cl) in enumerate(SCAT_CLASSES)
                 @printf(io, "%-6s %10.0f %9.3f  | %7.1f %7.1f %7.1f | %8.3f %8.3f %8.3f\n", cl[1], area[r] / 1e6, Ein_r[r] / 1e9, P[r, :]..., M[r, :]...)
             end
             println(io, "# h bins: area[km2]  input[GW]  TC  A_asym  R_asym [GW]")
-            for (h0, h1) in ((0, 25), (25, 50), (50, 75), (75, 100), (100, 150), (150, 200), (200, 500))
+            for (h0, h1) in ((200, 500), (500, 1000), (1000, 2000), (2000, 3000), (3000, 4000), (4000, 6000))
                 c = rg .& (h .>= h0) .& (h .< h1); ig(F) = (k = c .& isfinite.(F); sum(F[k] .* dA[k]) / 1e9)
                 @printf(io, "  h %4d-%4d m %10.0f %9.3f  %8.3f %8.3f %8.3f\n", h0, h1, sum(dA[c]) / 1e6, sum(Ein[c] .* dA[c]) / 1e9, ig(Tsc), ig(Asc), ig(Rsc))
             end
         end
-        @printf("%s mode %d %s: %% of input (TC A R) shelf %s slope %s deep %s\n", band, n, zoom ? "zoom" : "full",
-                join((@sprintf("%.1f", x) for x in P[1, :]), "/"), join((@sprintf("%.1f", x) for x in P[2, :]), "/"),
-                join((@sprintf("%.1f", x) for x in P[3, :]), "/"))
+        @printf("%s %s %s: %% of input (TC A R) %s\n", band, lo === nothing ? "mode $n" : "modes $L→$H", zoom ? "zoom" : "full",
+                join(("$(cl[1]) " * join((@sprintf("%.1f", x) for x in P[r, :]), "/") for (r, cl) in enumerate(SCAT_CLASSES)), "  "))
     end
 end
 
@@ -1404,6 +1445,11 @@ function fig_budget_maps(band = BAND; n = 1)
 end
 "budgetmap" in FIGS && foreach(n -> fig_budget_maps(; n), parse.(Int, split(get(ENV, "WMF_ANRN_MODES", "1"), ",")))
 "scatter" in FIGS && foreach(n -> fig_scatter_regions(; n), parse.(Int, split(get(ENV, "WMF_ANRN_MODES", "1"), ",")))
+# WMF_SCAT_LH: low→high mode splits, e.g. "1-4:5-10,1-2:3-4" (low modes : high modes)
+mrange(t) = (a = parse.(Int, split(t, "-")); a[1]:a[end])
+"scatterlh" in FIGS && foreach(split(get(ENV, "WMF_SCAT_LH", "1-4:5-10,1-2:3-4"), ",")) do p
+    lo, hi = mrange.(split(p, ":")); fig_scatter_regions(; lo, hi)
+end
 
 # ---------------------------------------------------------------- Fig 13f2: closure of the budget, σ(D) per mode
 # Area-weighted spatial standard deviation over the mask (full / inside the zoom grid) of the time-mean residual of
