@@ -40,7 +40,7 @@ Fig 8, window_avg/<mask>/<term>_<part><m><n>_<band>_<mask>.png: the same 8-windo
 Choose figures with WMF_PLOT_FIGS = "bar,time,map,matrix,rnmodes,rnmodestime,rn2windows" (default) or windowavg.
 =#
 
-using NCDatasets, CairoMakie, Printf, Statistics, Dates
+using NCDatasets, CairoMakie, Printf, Statistics, Dates, Serialization
 include("/home/hchen54/internalwave_julia/function/fig_setup.jl")      # figkw, figsave
 include("/home/hchen54/internalwave_julia/function/plotting_fun.jl")   # topdown_axis, plot_curvilinear!
 include("/home/hchen54/internalwave_julia/function/mooring_transect.jl")   # read_moorings
@@ -1210,6 +1210,116 @@ if "anrnparts" in FIGS
     end
 end
 
+# ---------------------------------------------------------------- Fig 13e2: mode-n scattering to other baroclinic modes
+# 2 x 2, time mean of TWIN, sign "mode n → other modes" (red: mode n loses to modes m ≠ 0, n; as Siyanbola et al.):
+# (a) Σ_{m≠0,n} TC[n,m]   (b) −A_n anti, m ≠ 0, n   (c) −R_n anti, m ≠ 0, n   (anti: Σ (X[m,n] − X[n,m])/2, as fig_anrn_parts)
+# (d) area integral of (a)-(c) by depth class (shelf h < 150 m, slope 150-3000 m, deep > 3000 m, as ke_spectrum_area.jl)
+# over the wet points outside the sponge (full / inside the zoom grid), as % of the energy input
+# TC[0,n]⁺ + WI_n⁺ + (−∇·F_n)⁺ (pointwise positive parts of the time-mean maps), with the area mean in mW m-2.
+# -> scatter_regions_mode<n>_<band>_<full|zoom<tag>>.png / .txt
+# WMF_SCAT_HMIN: shallowest h of the shelf class (the decomposition breaks down at the coast); the maps are cached in
+# meanflowdata/<L>/scatter_cache/ (WMF_SCAT_RECOMPUTE=1 to redo).
+const SCAT_HMIN = parse(Float64, get(ENV, "WMF_SCAT_HMIN", "50"))
+const SCAT_CLASSES = [("shelf", SCAT_HMIN > 0 ? "shelf\n$(round(Int, SCAT_HMIN))–150 m" : "shelf\nh < 150 m", SCAT_HMIN, 150.0),
+                      ("slope", "slope\n150–3000 m", 150.0, 3000.0), ("deep", "deep\nh > 3000 m", 3000.0, Inf)]
+function scatter_maps(band, n)
+    cf = joinpath(mean_root, "scatter_cache", "scatter_mode$(n)_$(band).jls")
+    isfile(cf) && get(ENV, "WMF_SCAT_RECOMPUTE", "0") != "1" && return deserialize(cf)
+    A = anrn_parts_map(band, ["An1", "An2", "An3", "An4", "An5"], n); GC.gc()
+    R = anrn_parts_map(band, ["Rn1", "Rn2", "Rn3"], n); GC.gc()
+    Asc = .-(A[3] .- A[4]); Rsc = .-(R[3] .- R[4]); A = R = nothing; GC.gc()
+    TCall = anrn_map(band, ["TC"], n)
+    G = zeros(size(TCall))                                            # TC[0,n]
+    for w in TWIN
+        d = joinpath(mean_root, "TC_$band"); f = joinpath(d, first(filter(x -> occursin(@sprintf("_win%03d_", w), x), readdir(d))))
+        G .+= NCDataset(ds -> Float64.(ds["TC_$band"].var[:, :, 1, n+1]), f) ./ length(TWIN)
+    end
+    Tsc = G .- TCall                                                  # Σ_{m≠0,n} TC[n,m] (TC antisymmetric)
+    mdivF = .-flux_map(band, "divF", n); WI = flux_map(band, "WI", n); WI = ifelse.(isnan.(WI), 0.0, WI)
+    mkpath(dirname(cf)); serialize(cf, (Tsc, Asc, Rsc, G, WI, mdivF))
+    (Tsc, Asc, Rsc, G, WI, mdivF)
+end
+function fig_scatter_regions(band = BAND; n = 1)
+    Tsc, Asc, Rsc, G, WI, mdivF = scatter_maps(band, n)
+    pos(x) = isfinite(x) ? max(x, 0.0) : 0.0
+    Ein = pos.(G) .+ pos.(WI) .+ pos.(mdivF)
+    lon, lat, h, mr = NCDataset(g -> (mod.(Float64.(g["lon_rho"][:, :]), 360), Float64.(g["lat_rho"][:, :]), Float64.(g["h"][:, :]),
+                                      g["mask_rho"][:, :] .== 1), GRID)
+    sp, dA = NCDataset(d -> ((d["sponge"][:, :] .== 1) .| (d["edge"][:, :] .== 1), Float64.(d["dA"][:, :])),
+                       joinpath(mean_root, "mask", "mask_$MASK_TAG.nc"))
+    ok0 = mr .& .!sp
+    bx, by = grid_outline(ZOOM_GRID); ztag = replace(splitext(basename(ZOOM_GRID))[1], "roms_grd_" => "")
+    lim = parse(Float64, get(ENV, "WMF_SCAT_LIM", "10")); plim = parse(Float64, get(ENV, "WMF_SCAT_PLIM", "50"))
+    maps = [("(a) TC: Σₘ≠₀,$n TC[$n,m]", Tsc), ("(b) A$n anti, m ≠ 0, $n  (× −1)", Asc), ("(c) R$n anti, m ≠ 0, $n  (× −1)", Rsc)]
+    cols = ["TC$(n)m", "A$(n) asym", "R$(n) asym"]
+    for zoom in (false, true)
+        rg = zoom ? (bb = (minimum(bx) - 0.5, maximum(bx) + 0.5, minimum(by) - 0.5, maximum(by) + 0.5);
+                     [ok0[i] && bb[1] <= lon[i] <= bb[2] && bb[3] <= lat[i] <= bb[4] && inpoly(lon[i], lat[i], bx, by) for i in CartesianIndices(lon)]) : ok0
+        P = zeros(3, 3); M = zeros(3, 3); Ein_r = zeros(3); area = zeros(3)
+        for (r, (_, _, h0, h1)) in enumerate(SCAT_CLASSES)
+            c = rg .& (h .>= h0) .& (h .< h1)
+            area[r] = sum(dA[c]); Ein_r[r] = sum(Ein[c] .* dA[c])
+            for (k, (_, F)) in enumerate(maps)
+                okc = c .& isfinite.(F); I = sum(F[okc] .* dA[okc])
+                P[r, k] = 100 * I / Ein_r[r]; M[r, k] = 1e3 * I / area[r]
+            end
+        end
+        fig = Figure(; figkw(20, 18)..., backgroundcolor = :white)
+        Label(fig[0, 1:3], "Mode-$n energy scattering to the other baroclinic modes (m ≠ 0, $n), $band, mean of windows $(first(TWIN))–$(last(TWIN))";
+              halign = :left, font = :bold, fontsize = 11)
+        Label(fig[1, 1:3], "sign: mode $n → other modes (red: mode $n loses to modes m ≠ 0, $n)\nanti: Σₘ (X[m,$n] − X[$n,m])/2, X = An1+…+An5 or Rn1+Rn2+Rn3, shown × −1\n" *
+              "(d) area integral per depth class over the wet points outside the $(Int(MASK_SP))-pt sponge" * (zoom ? " inside the $ztag grid (black box)" : "") *
+              "\nas % of the energy input TC[0,$n]⁺ + WI$(n)⁺ + (−∇·F$n)⁺ (⁺: positive part of the time-mean map);  in brackets: area mean, mW m⁻²\n" *
+              "contours: h = " * (SCAT_HMIN > 0 ? "$(round(Int, SCAT_HMIN)), " : "") * "150, 3000 m (class edges);  grey: land, sponge" *
+              (SCAT_HMIN > 0 ? ", h < $(round(Int, SCAT_HMIN)) m" : "");
+              halign = :left, justification = :left, fontsize = 8, color = INK2)
+        hm = nothing
+        for (k, (ttl, F)) in enumerate(maps)
+            r, c = k <= 2 ? (2, k) : (3, 1)
+            V = (okc = rg .& (h .>= SCAT_HMIN) .& isfinite.(F); sum(F[okc] .* dA[okc]) / 1e9)
+            ax = topdown_axis(fig[r, c]; title = ttl * @sprintf("\n%.2f GW", V), titlealign = :left, titlesize = 10,
+                              xlabel = r == 3 ? "Longitude" : "", ylabel = c == 1 ? "Latitude" : "", yticklabelsvisible = c == 1,
+                              xticklabelsize = 8, yticklabelsize = 8, xlabelsize = 9, ylabelsize = 9)
+            hm = plot_curvilinear!(ax, lon, lat, ifelse.(ok0 .& (h .>= SCAT_HMIN), 1e3 .* F, NaN); colormap = Reverse(:RdBu), colorrange = (-lim, lim),
+                                   nan_color = RGBf(0.86, 0.86, 0.86), highclip = colorant"#67001f", lowclip = colorant"#053061")
+            contour!(ax, lon, lat, h; levels = SCAT_HMIN > 0 ? [SCAT_HMIN, 150, 3000] : [150, 3000], color = (:black, 0.6), linewidth = 0.6)
+            lines!(ax, bx, by; color = :black, linewidth = 1)
+            zoom ? (add_moorings_typed!(ax); limits!(ax, minimum(bx) - 0.1, maximum(bx) + 0.1, minimum(by) - 0.1, maximum(by) + 0.1)) :
+                   add_moorings!(ax; ms = 2.5, alpha = 0.5)
+        end
+        Colorbar(fig[2, 3], hm; label = "(a)–(c) mW m⁻²", labelsize = 9, ticklabelsize = 8, width = 8)
+        ax = Axis(fig[3, 2]; title = "(d) scattering / energy input, by depth class", titlealign = :left, titlesize = 10,
+                  xticks = (1:3, cols), yticks = (1:3, [c[2] for c in SCAT_CLASSES]), yreversed = true,
+                  xticklabelsize = 9, yticklabelsize = 8.5, xgridvisible = false, ygridvisible = false)
+        hp = heatmap!(ax, 1:3, 1:3, permutedims(P); colormap = Reverse(:RdBu), colorrange = (-plim, plim),
+                      highclip = colorant"#67001f", lowclip = colorant"#053061")
+        for r in 1:3, k in 1:3
+            text!(ax, k, r; text = @sprintf("%.1f %%\n(%.2g)", P[r, k], M[r, k]), align = (:center, :center), fontsize = 9,
+                  color = abs(P[r, k]) > 0.6plim ? :white : INK)
+        end
+        Colorbar(fig[3, 3], hp; label = "% of energy input", labelsize = 9, ticklabelsize = 8, width = 8)
+        colgap!(fig.layout, 8); rowgap!(fig.layout, 4)
+        fname = "scatter_regions_mode$(n)_$(band)" * (zoom ? "_zoom$(ztag)" : "_full")
+        savefig(fname * ".png", fig)
+        open(joinpath(fig_dir, fname * ".txt"), "w") do io
+            println(io, "# mode $n scattering to modes m ≠ 0,$n, $band, windows $(first(TWIN))-$(last(TWIN)), " * (zoom ? "inside $ztag" : "full domain") *
+                    ", wet outside the sponge; sign: mode $n loses > 0")
+            println(io, "# class  area[km2]  input[GW]  |  % of input: TC  A_asym  R_asym  |  area mean [mW m-2]: TC  A_asym  R_asym")
+            for (r, cl) in enumerate(SCAT_CLASSES)
+                @printf(io, "%-6s %10.0f %9.3f  | %7.1f %7.1f %7.1f | %8.3f %8.3f %8.3f\n", cl[1], area[r] / 1e6, Ein_r[r] / 1e9, P[r, :]..., M[r, :]...)
+            end
+            println(io, "# h bins: area[km2]  input[GW]  TC  A_asym  R_asym [GW]")
+            for (h0, h1) in ((0, 25), (25, 50), (50, 75), (75, 100), (100, 150), (150, 200), (200, 500))
+                c = rg .& (h .>= h0) .& (h .< h1); ig(F) = (k = c .& isfinite.(F); sum(F[k] .* dA[k]) / 1e9)
+                @printf(io, "  h %4d-%4d m %10.0f %9.3f  %8.3f %8.3f %8.3f\n", h0, h1, sum(dA[c]) / 1e6, sum(Ein[c] .* dA[c]) / 1e9, ig(Tsc), ig(Asc), ig(Rsc))
+            end
+        end
+        @printf("%s mode %d %s: %% of input (TC A R) shelf %s slope %s deep %s\n", band, n, zoom ? "zoom" : "full",
+                join((@sprintf("%.1f", x) for x in P[1, :]), "/"), join((@sprintf("%.1f", x) for x in P[2, :]), "/"),
+                join((@sprintf("%.1f", x) for x in P[3, :]), "/"))
+    end
+end
+
 # ---------------------------------------------------------------- Fig 13f: mode-n budget maps (as Fig. 6 of the paper)
 # dE_n/dt = −∇·F_n + A_n + R_n + EC_n + WI_n + D_n (Fns.jl), every term Σ_{m=0..10} X[m,n], > 0: mode n gains.
 # (a) −∇·F_n  (b) TC[0,n]  (c) Σ_{m≥1, m≠n} TC[m,n] (= −Σ TC[n,m])  (d) A_n + R_n
@@ -1293,6 +1403,7 @@ function fig_budget_maps(band = BAND; n = 1)
     @printf("  over the mask: dE/dt %.3f  EC %.3f  WI %.4f  TC all %.3f GW\n", ig(dEdt), ig(EC), ig(WI), ig(TCall))
 end
 "budgetmap" in FIGS && foreach(n -> fig_budget_maps(; n), parse.(Int, split(get(ENV, "WMF_ANRN_MODES", "1"), ",")))
+"scatter" in FIGS && foreach(n -> fig_scatter_regions(; n), parse.(Int, split(get(ENV, "WMF_ANRN_MODES", "1"), ",")))
 
 # ---------------------------------------------------------------- Fig 13f2: closure of the budget, σ(D) per mode
 # Area-weighted spatial standard deviation over the mask (full / inside the zoom grid) of the time-mean residual of
@@ -1879,10 +1990,9 @@ end
 
 # ---------------------------------------------------------------- budget terms with the surface mean flow
 # 2 x 3 maps, time mean of TWIN, budget terms over the mask (as fig_budget_maps; WMF_BUDMAP_SMOOTH: Gaussian σ km, GW of
-# the unsmoothed maps): (a) −∇·F_n, (b) A_n + R_n, (c) R_n1, (d) R_n2 [mW m-2], (e) surface relative vorticity ζ/f,
-# (f) surface speed + arrows. Surface: top s-level of the window-mean U, V, mean of the windows TWIN. Black contours on
-# (a)-(e): surface speed WMF_SPEED_LEVELS m s-1. -> budget_speed_mode<n>_<band>_<mask>[_gauss<σ>km]_<full|zoom<tag>>.png
-const SPEED_LEVELS = parse.(Float64, split(get(ENV, "WMF_SPEED_LEVELS", "0.5,0.75,1.0"), ","))
+# the unsmoothed maps): (a) −∇·F_n, (b) A_n + R_n, (c) R_n1, (d) R_n2 [mW m-2], (e) surface relative vorticity ζ/f₀
+# (f₀ = f at 4°N), (f) surface speed + arrows. Surface: top s-level of the window-mean U, V, mean of the windows TWIN.
+# Grey arrows of the surface velocity on (a)-(e). -> budget_speed_mode<n>_<band>_<mask>[_gauss<σ>km]_<full|zoom<tag>>.png
 # ζ = pm pn [∂ξ(v/pn) − ∂η(u/pm)] at psi points from the grid-component u (nx-1, ny), v (nx, ny-1), then to rho points
 # (mean of the 4 psi corners; NaN on the outer rows and next to land)
 function surface_vorticity(windows = TWIN)
@@ -1923,8 +2033,8 @@ function fig_budget_speed(band = BAND; n = 1)
     um = dropdims(sum(ue[:, :, TWIN]; dims = 3); dims = 3) ./ length(TWIN)
     vm = dropdims(sum(vn[:, :, TWIN]; dims = 3); dims = 3) ./ length(TWIN)
     spd = hypot.(um, vm); ue = vn = nothing; GC.gc()
-    spdm = ifelse.(mk, spd, NaN)                                      # contours over the mask only (no shelf clutter)
-    ζf = ifelse.(mk .& (abs.(lat) .>= 1), surface_vorticity() ./ f, NaN)   # f → 0 at the equator: |lat| < 1° left out
+    f0 = 2 * 7.2921e-5 * sind(4.0)                                    # one f₀ (4°N, the french mooring): local f → 0 at the equator
+    ζf = ifelse.(mk, surface_vorticity() ./ f0, NaN)
     smax = round(quantile(filter(isfinite, spd), 0.99); sigdigits = 1)
     zlim = round(quantile(abs.(filter(isfinite, ζf[mk])), 0.98); sigdigits = 1)
     @printf("surface mean (windows %d-%d): speed 99th pct %.2f m/s; |ζ/f| 98th pct over the mask %.2f\n", first(TWIN), last(TWIN), smax, zlim)
@@ -1940,8 +2050,8 @@ function fig_budget_speed(band = BAND; n = 1)
               halign = :left, font = :bold, fontsize = 11)
         Label(fig[1, 1:3], "(a)–(d) red: mode $n gains, blue: mode $n loses;\nGW: area integral over the mask ($MASK_TXT)" *
               (zoom ? " inside the $ztag grid (black box)" : "") * ssub * "\n" *
-              "(e), (f) top s-level of the window-mean U, V (mean of windows $(first(TWIN))–$(last(TWIN)));  (e) ζ = ∂v/∂x − ∂u/∂y, f local, over the mask, |lat| ≥ 1°\n(f) arrows every $(zoom ? 22 : 34) points, capped at $smax m s⁻¹\n" *
-              "black contours: surface speed " * join(SPEED_LEVELS, ", ") * " m s⁻¹ over the mask;  grey: h = 200, 1000, 3000 m" * (zoom ? ", green: 3500 m" : "") *
+              "(e), (f) top s-level of the window-mean U, V (mean of windows $(first(TWIN))–$(last(TWIN)));  (e) ζ = ∂v/∂x − ∂u/∂y over the mask, f₀ = f(4°N)\n" *
+              "arrows: surface velocity every $(zoom ? 22 : 34) points, capped at $smax m s⁻¹ (grey in (a)–(e))\ngrey lines: h = 200, 1000, 3000 m" * (zoom ? ", green: 3500 m" : "") *
               ";  grey fill: outside the mask (a–e), land (f)"; halign = :left, justification = :left, fontsize = 8, color = INK2)
         function base!(r, c, ttl)
             ax = topdown_axis(fig[1 + r, c]; title = ttl, titlealign = :left, titlesize = 9.5,
@@ -1949,11 +2059,16 @@ function fig_budget_speed(band = BAND; n = 1)
                               yticklabelsvisible = c == 1, xticklabelsize = 8, yticklabelsize = 8, xlabelsize = 9, ylabelsize = 9)
             ax
         end
+        st = zoom ? 22 : 34
+        inb(i) = !zoom || (minimum(bx) - 0.1 <= lon[i] <= maximum(bx) + 0.1 && minimum(by) - 0.1 <= lat[i] <= maximum(by) + 0.1)
+        I = [i for i in CartesianIndices(lon)[1:st:end, 1:st:end] if mr[i] && isfinite(um[i]) && inb(i)]
+        ls = 0.9 * st * 2.7 / 111 / smax; cap = [min(1, smax / max(spd[i], eps())) for i in I]
+        quiv!(ax, col) = arrows2d!(ax, lon[I], lat[I], cap .* ls .* um[I], cap .* ls .* vm[I]; color = col, shaftwidth = 0.6,
+                                   minshaftlength = 1.5, tipwidth = 3, tiplength = 2.5)
         function deco!(ax; speed = true)
             contour!(ax, lon, lat, h; levels = [200, 1000, 3000], color = (:black, 0.3), linewidth = 0.4)
             zoom && contour!(ax, lon, lat, h; levels = [3500], color = colorant"#00a651", linewidth = 0.5)
-            speed && contour!(ax, lon, lat, spdm; levels = SPEED_LEVELS, color = :black, linewidth = 0.8, labels = true, labelsize = 6.5,
-                              labelformatter = x -> @sprintf("%.2g", x))
+            speed && quiv!(ax, (:gray35, 0.9))
             lines!(ax, bx, by; color = :black, linewidth = 1)
             zoom ? (add_moorings_typed!(ax); limits!(ax, minimum(bx) - 0.1, maximum(bx) + 0.1, minimum(by) - 0.1, maximum(by) + 0.1)) :
                    add_moorings!(ax; ms = 2.5, alpha = 0.5)
@@ -1966,23 +2081,18 @@ function fig_budget_speed(band = BAND; n = 1)
                                    nan_color = RGBf(0.86, 0.86, 0.86), highclip = colorant"#67001f", lowclip = colorant"#053061")
             deco!(ax)
         end
-        ax = base!(2, 2, "(e) surface vorticity ζ/f\n ")
+        ax = base!(2, 2, "(e) surface vorticity ζ/f₀\n ")
         hz = plot_curvilinear!(ax, lon, lat, ζf; colormap = Reverse(:PuOr), colorrange = (-zlim, zlim), nan_color = RGBf(0.86, 0.86, 0.86),
                                highclip = Makie.to_colormap(Reverse(:PuOr))[end], lowclip = Makie.to_colormap(Reverse(:PuOr))[1])
         deco!(ax)
-        st = zoom ? 22 : 34
         ax = base!(2, 3, "(f) surface speed and velocity\n ")
         hs = plot_curvilinear!(ax, lon, lat, spd; colormap = SPEED_CMAP, colorrange = (0, smax), nan_color = RGBf(0.86, 0.86, 0.86),
                                highclip = SPEED_CMAP[end])
-        inb(i) = !zoom || (minimum(bx) - 0.1 <= lon[i] <= maximum(bx) + 0.1 && minimum(by) - 0.1 <= lat[i] <= maximum(by) + 0.1)
-        I = [i for i in CartesianIndices(lon)[1:st:end, 1:st:end] if mr[i] && isfinite(um[i]) && inb(i)]
-        ls = 0.9 * st * 2.7 / 111 / smax; cap = [min(1, smax / max(spd[i], eps())) for i in I]
-        arrows2d!(ax, lon[I], lat[I], cap .* ls .* um[I], cap .* ls .* vm[I]; color = :black, shaftwidth = 0.6, minshaftlength = 1.5,
-                  tipwidth = 3, tiplength = 2.5)
+        quiv!(ax, :black)
         deco!(ax; speed = false)
         Colorbar(fig[4, 1], hb; vertical = false, flipaxis = false, label = "(a)–(d) mW m⁻²", labelsize = 8.5, ticklabelsize = 7.5,
                  height = 7, width = Relative(0.85))
-        Colorbar(fig[4, 2], hz; vertical = false, flipaxis = false, label = "(e) ζ/f", labelsize = 8.5, ticklabelsize = 7.5,
+        Colorbar(fig[4, 2], hz; vertical = false, flipaxis = false, label = "(e) ζ/f₀", labelsize = 8.5, ticklabelsize = 7.5,
                  height = 7, width = Relative(0.85))
         Colorbar(fig[4, 3], hs; vertical = false, flipaxis = false, label = "(f) speed (m s⁻¹)",
                  labelsize = 8.5, ticklabelsize = 7.5, height = 7, width = Relative(0.85))
