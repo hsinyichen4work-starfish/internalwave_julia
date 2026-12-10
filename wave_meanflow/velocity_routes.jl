@@ -156,7 +156,7 @@ elseif HR_STAGE == "plot"
         dz = dv(S.U1z, S.V1z); ds = dv(S.U1s, S.V1s); dst = dv(S.ust, S.vst)
         T = d1_terms(HR_BAND, w); D = sum(last.(T))[ix, jy]; dvs = T[2][2][ix, jy]; T = nothing; GC.gc()
         Ds = D .+ (ds .- dz)          # same flux code for both routes (stored divF / my dz differ at the box edge cells)
-        ig(F) = (q = m .& isfinite.(F); sum(F[q] .* dA[q]) / 1e9)
+        ig(F) = (qi = m .& isfinite.(F); sum(F[qi] .* dA[qi]) / 1e9)   # qi: q below is captured by this closure
         q = m .& isfinite.(dz) .& isfinite.(ds)
         rmsd = sqrt(mean((ds[q] .- dz[q]) .^ 2)) / sqrt(mean(dz[q] .^ 2))
 
