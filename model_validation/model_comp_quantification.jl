@@ -28,19 +28,19 @@ grid_file   = "/home/hsinyi/roms_data/new_design_fix/roms_grd_2700m_1104.nc"   #
 figure_path = "/home/hsinyi/figure/20261129_model_comp_quant"   # 20261120: before the detided run was added
 
 # key (folder / file prefix) => legend label
-models = [
-    "design_1113_hycom_2700" => "ROMS 2700m (HYCOM parent)",
-    "design_1116_cmems_2700" => "ROMS 2700m (GLORYS parent)",
-    "design_1124_hycom_detide_2700" => "ROMS 2700m (HYCOM detide)",
-    # "amazon_900m_dbry_0927"  => "ROMS 900m (dbry_0927)",   # left out: its domain is too small for the comparison
+models = [   # this order sets the subplot order in every figure
+    "CMEMS"                  => "GLORYS 1/12°",
     "HYCOM"                  => "HYCOM GOFS 3.5 1/25°",
     "NCOM"                   => "NCOM 2700m",
-    "CMEMS"                  => "GLORYS 1/12°",
+    "design_1116_cmems_2700" => "ROMS 2700m (GLORYS parent)",
+    "design_1113_hycom_2700" => "ROMS 2700m (HYCOM parent)",
+    "design_1124_hycom_detide_2700" => "ROMS 2700m (HYCOM detide)",
+    # "amazon_900m_dbry_0927"  => "ROMS 900m (dbry_0927)",   # left out: its domain is too small for the comparison
 ]
 short_of = Dict("design_1113_hycom_2700" => "ROMS H", "design_1116_cmems_2700" => "ROMS G",
                 "design_1124_hycom_detide_2700" => "ROMS HD",
                 "HYCOM" => "HYCOM", "NCOM" => "NCOM", "CMEMS" => "GLORYS")
-refs = ["HYCOM", "CMEMS"]            # reference models for the similarity: HYCOM and GLORYS (CMEMS)
+refs = ["CMEMS", "HYCOM"]            # reference models for the similarity: GLORYS (CMEMS) and HYCOM
 
 # bins to compare (the dash is an en dash, as in the files); half-months first, then the months
 halfmonths = ["09-01–15", "09-16–30", "10-01–15", "10-16–31", "11-01–15", "11-16–30"]
@@ -185,6 +185,22 @@ function load_bin!(b)
     end
 end
 
+## mooring files (used in section 7) and the station locations marked on the maps
+moor_dir      = "/home/hsinyi/roms_data/mooring_extract"
+moor_src      = Dict("NCOM" => "NCOM2700")          # model key => mooring_extract folder (if not the key)
+moor_stations = ["french", "M1", "M2", "M3", "M4", (["CPIES$i" for i in 1:9])...]
+moor_file(key, name) = (s = get(moor_src, key, key); joinpath(moor_dir, s, "halfmonth_avg", "$(s)_$(name)_avg.nc"))
+# nominal (lon, lat) of each station, the same in every source's file; read from the GLORYS (CMEMS) files
+moor_loc = Dict(st => NCDataset(moor_file("CMEMS", st)) do ds; (ds["lon"][], ds["lat"][]) end for st in moor_stations)
+# French mooring: star; M1–M4: circles; CPIES1–9: small diamonds; white with a black edge on every map panel
+function mark_moorings!(ax)
+    for (sts, marker, ms) in ((["CPIES$i" for i in 1:9], :diamond, 3.5), (["M$i" for i in 1:4], :circle, 4),
+                              (["french"], :star5, 8))   # French last, on top
+        scatter!(ax, [moor_loc[s][1] for s in sts], [moor_loc[s][2] for s in sts]; marker, markersize = ms,
+                 color = :white, strokecolor = :black, strokewidth = 0.5)
+    end
+end
+
 ## ===== 3a. quick-look maps: every model on the common grid + the spread between them =====
 # quiver = true: draw the mean surface velocity (u_east, v_north) as arrows on the model panels (not on the spread).
 # The axes are DataAspect (1° lon = 1° lat on paper); at 0–14°N cos(lat) ≥ 0.97, so u, v are used as the
@@ -219,11 +235,13 @@ function plot_maps(v; quiver = false)
                       shaftwidth = 1.0, tipwidth = 6, tiplength = 6)
             text!(ax, x0 + 0.5qscale, y0; text = "1 m/s", align = (:center, :bottom), offset = (0, 4), fontsize = 7)
         end
+        mark_moorings!(ax)
         c == 3 && Colorbar(fig[r, 4], h; label = n == length(panels) ? "std ($(info.unit))" : "$v ($(info.unit))", width = 8)
         r == 1 && hidexdecorations!(ax; ticks = false, grid = false)
         c > 1 && hideydecorations!(ax; ticks = false, grid = false)
     end
-    Label(fig[0, :], "Mean $(info.name) $bin_sel on the ROMS 2700m grid (grey: land / no data)" *
+    Label(fig[0, :], "Mean $(info.name) $bin_sel on the ROMS 2700m grid (grey: land / no data)\n" *
+          "moorings: ★ French, ● M1–M4, ◆ CPIES1–9" *
           (quiver ? "\narrows: mean surface velocity (ū, v̄), every $(qskip)th point (≈ $(round(Int, 2.7qskip)) km)" : ""),
           fontsize = 11, tellwidth = false)
     rowgap!(fig.layout, 4); colgap!(fig.layout, 4)
@@ -538,13 +556,9 @@ plot_timeseries((S, V, b, m) -> V[b][m], ["absρ", "θ", "absg"],
 # in moor_dir/<src>/halfmonth_avg/<src>_<station>_avg.nc. Every file is on the same z grid (-1000:5:0 m, up) and
 # the same transect points, but the windows differ by source (some also have 2022-08-01_15), so a bin is
 # found by its label. In Julia the arrays are (z, win) at a mooring and (z, x, win) on the transect.
-moor_dir      = "/home/hsinyi/roms_data/mooring_extract"
-moor_src      = Dict("NCOM" => "NCOM2700")          # model key => mooring_extract folder (if not the key)
-moor_stations = ["french", "M1", "M2", "M3", "M4", (["CPIES$i" for i in 1:9])...]
+# moor_dir, moor_src, moor_stations, moor_file: defined before section 3a (the maps also mark the moorings)
 moor_vars     = ["temp", "salt", "u", "v"]           # (z, win) at a mooring; plus ssh (win)
 tran_vars     = ["temp", "salt", "u", "v", "u_along", "u_cross"]   # (z, x, win); plus ssh (x, win)
-
-moor_file(key, name) = (s = get(moor_src, key, key); joinpath(moor_dir, s, "halfmonth_avg", "$(s)_$(name)_avg.nc"))
 
 # bin name of the surface files -> window label of the mooring files: "09-01–15" -> "2022-09-01_15", "2022-09" as is
 win_label_of(bin) = occursin('–', bin) ? "2022-" * replace(bin, '–' => '_') : bin

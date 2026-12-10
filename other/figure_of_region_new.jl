@@ -253,28 +253,10 @@ npts(lon) = "$(size(lon, 1) - 2) × $(size(lon, 2) - 2)"
 # the orange box redesigned at 300 m: the 100 m grid's footprint in 300 m cells
 npts300 = "$(round(Int, (size(lon_rho_roms100, 1) - 2) * 100 / 300)) × $(round(Int, (size(lon_rho_roms100, 2) - 2) * 100 / 300))"
 println("orange region at 300 m: ", npts300)
-fig = Figure(; figkw(18, 17.2)...)
-ax = topdown_axis3(fig[1, 1]; title = "Model domains")
-sp = plot_curvilinear!(ax, lon_rho_27, lat_rho_27, -h;
-                       colormap = :deep, colorrange = (0, 5500), nan_color = :gray80)
-Colorbar(fig[1, 2], sp, label = "Depth (m)")
-# legend order follows this list: coarsest to finest. The 2700 m outline is drawn
-# thicker so it stands out as the outermost model.
-lon_b27, lat_b27 = grid_boundary(lon_rho_roms_ext200, lat_rho_roms_ext200)
+# outlines of the 900 m (red) and 100 m (orange) regions; regiontest.png itself is drawn at the end of the script,
+# after the mooring transect is defined
 lon_b9,  lat_b9  = grid_boundary(lon_rho_roms_red50, lat_rho_roms_red50)
 lon_b1,  lat_b1  = grid_boundary(lon_rho_roms100, lat_rho_roms100)
-for (lon_b, lat_b, color, linewidth, label) in
-        ((lon_b27,  lat_b27,  :green,  3, "2700m ROMS ($(nx_2700_200) × $(ny_2700_200) grid points)"),
-         (lon_b9,   lat_b9,   :red,    1, "900m ROMS ($(npts(lon_rho_roms_red50)) grid points)"),
-         (lon_cyan, lat_cyan, :blue,   1, "300m ROMS ($(nx_cyan) × $(ny_cyan) grid points)"),
-         (lon_b1,   lat_b1,   :orange, 1, "100m ROMS ($(npts(lon_rho_roms100)) grid points)"))
-    lines!(ax, lon_b, lat_b, zeros(length(lon_b)); color, linewidth, label)
-end
-add_mooring!(ax; labels = false, scale = 0.6,
-             legend_names = Dict("M" => "M moorings", "french" => "French mooring"))
-Legend(fig[2, 1:2], ax; orientation = :horizontal, nbanks = 4, framevisible = false)
-ax.protrusions = (30, 30, 50, 30)
-figsave(joinpath(figure_path, "regiontest.png"), fig)
 
 ## grid design summary for the four regions on regiontest.png -> /home/hsinyi/data_notm/grid_design.txt
 # angle of the grid's xi axis from east (deg), from the edge running through the middle row
@@ -331,3 +313,108 @@ open("/home/hsinyi/data_notm/grid_design.txt", "w") do io
     end
 end
 println("wrote /home/hsinyi/data_notm/grid_design.txt")
+
+## zoom on the 900m ROMS design (red, +50 km all sides): bathymetry map with the moorings and the
+# mooring transect (left), and the bathymetry along that transect with each mooring marked (right).
+# Bathymetry from the 900 m NCOM grid (ohgrd_2.nc), which covers the whole red domain.
+include("/home/hsinyi/Documents/Julia/function/grid_locate.jl")   # locator / bilin: curvilinear -> points
+
+# transect: the straight line through M1 and CPIES7 (M1, M2, CPIES2-7 and M3 all lie on it),
+# extended both ways and clipped to the red domain. Local km frame (lon0, lat0, toxy, tolonlat from above).
+ia, ib = findfirst(==("M1"), moor_name), findfirst(==("CPIES7"), moor_name)
+xa, ya = toxy(moor_lon[ia], moor_lat[ia]); xb, yb = toxy(moor_lon[ib], moor_lat[ib])
+e_tr = [xb - xa, yb - ya]; e_tr ./= hypot(e_tr...)       # along the transect, toward NE
+s_all = -800.0:1.0:800.0                                 # km from M1, every 1 km
+xs, ys = xa .+ s_all .* e_tr[1], ya .+ s_all .* e_tr[2]
+# keep the part inside the red domain (s_r, t_r: its extent along xi / eta)
+in_red = [(s_r[1] <= x * u[1] + y * u[2] <= s_r[2]) && (t_r[1] <= x * v[1] + y * v[2] <= t_r[2]) for (x, y) in zip(xs, ys)]
+tr_lon, tr_lat = tolonlat(xs[in_red], ys[in_red])
+tr_s = s_all[in_red]
+
+# depth along it (h9 is positive up, so depth = -h9); land (NaN in h9) counts as 0 m
+h9_land0 = coalesce.(Float64.(replace(h9, NaN32 => 0f0)), 0.0)
+lon9 = Float64.(coalesce.(lon_rho_9, NaN)); lat9 = Float64.(coalesce.(lat_rho_9, NaN))
+tr_h = -bilin(locator(lon9, lat9, tr_lon, tr_lat), h9_land0)   # h9 is positive up -> depth positive down
+# start 20 km before the coast (first point deeper than 5 m) so the shelf is fully shown
+k0 = max(something(findfirst(>(5), tr_h), 1) - 20, 1)
+tr_lon, tr_lat, tr_s, tr_h = tr_lon[k0:end], tr_lat[k0:end], tr_s[k0:end], tr_h[k0:end]
+tr_d = tr_s .- tr_s[1]                                   # km from the transect start
+
+# each mooring projected onto the transect: along-line distance and distance off the line (km)
+moor_xy  = [toxy(lo, la) for (lo, la) in zip(moor_lon, moor_lat)]
+moor_d   = [(x - xa) * e_tr[1] + (y - ya) * e_tr[2] - tr_s[1] for (x, y) in moor_xy]
+moor_off = [-(x - xa) * e_tr[2] + (y - ya) * e_tr[1] for (x, y) in moor_xy]
+println("moorings along the transect (km from start, km off the line):")
+for k in sortperm(moor_d)
+    println("  ", rpad(moor_name[k], 7), round(moor_d[k], digits = 1), "  ", round(moor_off[k], digits = 1))
+end
+
+# line colors in the section: yellow would vanish on white, so darker versions of the map colors
+sec_color = Dict("CPIES" => :goldenrod, "M" => :darkcyan, "french" => :magenta)
+
+fig = Figure(; figkw(18, 8.5)...)
+ax = topdown_axis(fig[1, 1]; title = "900m ROMS design")
+sp = plot_curvilinear!(ax, lon_rho_9, lat_rho_9, -h9; colormap = :deep, colorrange = (0, 5500), nan_color = :gray80)
+Colorbar(fig[1, 2], sp, label = "Depth (m)", width = 8)
+for (lon_b, lat_b, color, label) in ((lon_b9,   lat_b9,   :red,    "900m ROMS (+50 km)"),
+                                     (lon_cyan, lat_cyan, :blue,   "300m ROMS"),
+                                     (lon_b1,   lat_b1,   :orange, "100m ROMS"))
+    lines!(ax, lon_b, lat_b, zeros(length(lon_b)); color, linewidth = 1.5, label)
+end
+lines!(ax, tr_lon, tr_lat, zeros(length(tr_lon)); color = :black, linewidth = 1.5, linestyle = :dash, label = "transect")
+add_mooring!(ax; labels = false, scale = 0.7, legend_names = Dict("M" => "M moorings", "french" => "French mooring"))
+limits!(ax, extrema(lon_b9) .+ (-0.2, 0.2), extrema(lat_b9) .+ (-0.2, 0.2))
+
+ax2 = Axis(fig[1, 3]; title = "Bathymetry along the transect",
+           xlabel = "Distance along transect (km)", ylabel = "Depth (m)")
+band!(ax2, tr_d, fill(-6000.0, length(tr_d)), -tr_h; color = :gray80)
+lines!(ax2, tr_d, -tr_h; color = :black, linewidth = 1.5)
+# moorings on the line (within 5 km of it), each drawn from the surface to the seafloor;
+# M4, CPIES1, CPIES8, CPIES9 and the French mooring sit 20-56 km off it and are left out
+for k in findall(abs.(moor_off) .<= 5)
+    zb = -tr_h[argmin(abs.(tr_d .- moor_d[k]))]
+    lines!(ax2, [moor_d[k], moor_d[k]], [0, zb]; color = sec_color[moor_group[k]], linewidth = 1)
+    text!(ax2, moor_d[k], zb; text = moor_name[k], rotation = pi / 2, fontsize = 6,
+          align = (:left, :top), offset = (0, 0), color = sec_color[moor_group[k]])
+end
+xlims!(ax2, 0, tr_d[end]); ylims!(ax2, -5000, 100)
+ax.width = 190; ax2.width = 260; ax2.height = 190   # fixed panel sizes; the figure is then shrunk to fit them
+colgap!(fig.layout, 1, 5); colgap!(fig.layout, 2, 12)
+Legend(fig[2, 1:3], ax; orientation = :horizontal, nbanks = 2, framevisible = false,
+       labelsize = 8, patchsize = (15, 8), colgap = 10, rowgap = 0, padding = (0, 0, 0, 0))
+rowgap!(fig.layout, 1, 5)
+resize_to_layout!(fig)
+figsave(joinpath(figure_path, "roms900m_mooring_transect.png"), fig)
+println("wrote ", joinpath(figure_path, "roms900m_mooring_transect.png"))
+
+## model domains (regiontest.png) over the bathymetry of the built 2700 m ROMS grid, with the mooring transect.
+# The 2700 m grid is the whole plotted field, so its outline (the old green box) is no longer drawn.
+grid2700_fname = "/home/hsinyi/roms_data/new_design_fix/roms_grd_2700m_1104.nc"
+lon_rho_2700, lat_rho_2700, h2700 = NCDataset(grid2700_fname) do ds
+    lon = mod.(Float64.(ds["lon_rho"][:, :]) .+ 180, 360) .- 180   # 0-360 -> -180-180, like the other grids
+    h = Float32.(ds["h"][:, :])                                    # positive down
+    h[ds["mask_rho"][:, :] .== 0] .= NaN32                          # land blank
+    lon, Float64.(ds["lat_rho"][:, :]), h
+end
+fig = Figure(; figkw(12, 12)...)
+ax = topdown_axis(fig[1, 1]; title = "Model domains (2700m ROMS)")
+sp = plot_curvilinear!(ax, lon_rho_2700, lat_rho_2700, h2700;
+                       colormap = :deep, colorrange = (0, 5500), nan_color = :gray80)
+Colorbar(fig[1, 2], sp, label = "Depth (m)", width = 8)
+for (lon_b, lat_b, color, linewidth, linestyle, label) in
+        ((lon_b9,   lat_b9,   :red,    1,   :solid, "900m ROMS"),
+         (lon_cyan, lat_cyan, :blue,   1,   :solid, "300m ROMS"),
+         (lon_b1,   lat_b1,   :orange, 1,   :solid, "100m ROMS"),
+         (tr_lon,   tr_lat,   :black,  1.5, :dash,  "mooring transect"))
+    lines!(ax, lon_b, lat_b, zeros(length(lon_b)); color, linewidth, linestyle, label)
+end
+add_mooring!(ax; labels = false, scale = 0.6,
+             legend_names = Dict("M" => "M moorings", "french" => "French mooring"))
+ax.width = 260   # fixed map size (height follows from DataAspect); the figure is then shrunk to fit
+colgap!(fig.layout, 1, 5)
+Legend(fig[2, 1:2], ax; orientation = :horizontal, nbanks = 4, framevisible = false,
+       labelsize = 8, patchsize = (15, 8), colgap = 10, rowgap = 0, padding = (0, 0, 0, 0))
+rowgap!(fig.layout, 1, 5)
+resize_to_layout!(fig)
+figsave(joinpath(figure_path, "regiontest.png"), fig)
+println("wrote ", joinpath(figure_path, "regiontest.png"))

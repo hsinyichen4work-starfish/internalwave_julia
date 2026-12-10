@@ -35,19 +35,19 @@ Source(key, label, path) = Source(key, label, path, "", "")
 roms_grd_1104   = "/home/hsinyi/roms_data/new_design_fix/roms_grd_2700m_1104.nc"
 roms_edata_1104 = "/home/hsinyi/roms_data/new_design_fix/roms_grd_2700m_1104_edata.nc"
 
-sources = [
-    Source("roms_hycom", "ROMS 2700m (HYCOM parent)", "/home/hsinyi/roms_data/mooring_ext_model/design_1113_hycom_2700/<moor>.nc",
-           roms_grd_1104, roms_edata_1104),
-    Source("ncom2700",   "NCOM 2700m",               "/home/hsinyi/roms_data/NCOM_mooring_2700/NCOM_<moor>.nc"),
+sources = [   # this order sets the panel / row order in every figure (GLORYS, HYCOM, NCOM, ROMS G, ROMS H, ROMS HD, mooring)
+    Source("glorys",      "GLORYS 1/12°",              "/home/hsinyi/roms_data/GLOBAL_mooring/GLOBAL_<moor>.nc"),
     third_model == "hycom" ?
     Source("hycom",      "HYCOM GOFS 3.5 1/25°",     "/home/hsinyi/roms_data/HYCOM_mooring_NC/HYCOM_<moor>.nc") :
     Source("ncom900",    "NCOM 900m",                "/home/hsinyi/roms_data/NCOM_mooring/NCOM_<moor>.nc"),
+    Source("ncom2700",   "NCOM 2700m",               "/home/hsinyi/roms_data/NCOM_mooring_2700/NCOM_<moor>.nc"),
     Source("roms_glorys", "ROMS 2700m (GLORYS parent)", "/home/hsinyi/roms_data/mooring_ext_model/design_1116_cmems_2700/<moor>.nc",
+           roms_grd_1104, roms_edata_1104),
+    Source("roms_hycom", "ROMS 2700m (HYCOM parent)", "/home/hsinyi/roms_data/mooring_ext_model/design_1113_hycom_2700/<moor>.nc",
            roms_grd_1104, roms_edata_1104),
     Source("roms_hycom_tide", "ROMS 2700m (HYCOM detide)",
            "/home/hsinyi/roms_data/mooring_ext_model/design_1124_hycom_detide_2700/<moor>.nc",
            roms_grd_1104, roms_edata_1104),
-    Source("glorys",      "GLORYS 1/12°",              "/home/hsinyi/roms_data/GLOBAL_mooring/GLOBAL_<moor>.nc"),
     Source("french",     "French mooring",           "/home/hsinyi/data_notm/French_mooring"),   # folder: adcp_newalgo_raw_corr_angle.nc, ctd_corrected_raw.nc; only at "french"
 ]
 
