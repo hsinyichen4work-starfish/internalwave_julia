@@ -17,7 +17,7 @@ set -o pipefail
 export PATH=/home/hchen54/.juliaup/bin${PATH:+:${PATH}}
 export WMF_VARS=zeta WMF_STEPS=${WMF_STEPS:-12,13,16}   # WMF_STEPS=12,16 for extra masks (13 writes mask-independent maps)
 cd /home/hchen54/internalwave_julia
-LOGD=log_files/${WMF_RUN:-amazon_2700m_cmems_0801}; mkdir -p $LOGD   # logs per run
+LOGD=log_files/${WMF_RUN:-amazon_2700m_cmems_0801}${WMF_OUT_TAG}; mkdir -p $LOGD   # logs per run
 for HM in ${WMF_HMINS:-200 500}; do   # WMF_HMINS="0" for other masks
     WMF_HMIN=$HM julia --project=. --heap-size-hint=${WMF_HEAP:-9G} wave_meanflow/wave_mean_flow.jl 2>&1 | tee $LOGD/wave_meanflow_budget_h${HM}.log || exit 1
 done

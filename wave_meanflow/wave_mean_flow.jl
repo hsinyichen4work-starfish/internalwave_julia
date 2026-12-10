@@ -79,9 +79,13 @@ const run_dir     = BASE * cfg.fold                        # run folder (per-til
 const data_folder = joinpath(run_dir, "after_joint") * "/"  # joined roms_his / roms_avg files (input)
 const grid_file   = cfg.grid                               # model grid (grid_file attribute of the output)
 const moor_file   = cfg.moor                               # mooring locations
-const out_dir     = joinpath(run_dir, "meanflowdata")       # window means (background) of this analysis
-const fig_dir     = BASE * "figure/$RUN/wave_meanflow"     # figures
-const CHECK_DIR   = expanduser("~/figure_check/$RUN")      # copy of figures for checking; nothing = no copy
+# WMF_OUT_TAG (default ""): output to <run>_<tag> next to the run folder (input still from the run folder), e.g.
+# "_q_correct" for the locally referenced heave correction; shared inputs linked there by hand (see sbatch_files/
+# julia_wave_qcorrect.sh)
+const OUT_TAG     = get(ENV, "WMF_OUT_TAG", "")
+const out_dir     = joinpath(BASE * cfg.fold * OUT_TAG, "meanflowdata")   # window means (background) of this analysis
+const fig_dir     = BASE * "figure/$RUN$OUT_TAG/wave_meanflow"  # figures
+const CHECK_DIR   = expanduser("~/figure_check/$RUN$OUT_TAG")   # copy of figures for checking; nothing = no copy
 
 # input files and time axis (his only)
 const HIS_PREFIX = "roms_his."   # hourly snapshots: waves + background
@@ -206,9 +210,13 @@ const MODAL_BANDS  = [b for b in BANDS if b.name in split(get(ENV, "WMF_MODAL_BA
 # WMF_P_HEAVE = "1": p_n − Kn zeta_wave, the mode-n part of the barotropic heave of the mean density (heave_K,
 # baroclinic_modes.jl; test: mode1_heave.jl). "0" (default): no correction, as the first runs.
 const P_HEAVE = get(ENV, "WMF_P_HEAVE", "0") == "1" ? mean_name(P_FROM) : nothing
+# WMF_HEAVE_Q = "insitu" (default, as the first heave runs): K from −∂z of the in-situ ρ̄; "local": the parcel's
+# decompression removed (−∂zρ̄ − ∂ρ_is/∂dpth|TS, ≈ ρ0 N²/g; heave_compress.jl), needs WMF_RHO = insitu
+const HEAVE_LOCAL = get(ENV, "WMF_HEAVE_Q", "insitu") == "local"
+9 in STEPS && println("heave    ", P_HEAVE === nothing ? "none" : "$P_HEAVE, q $(HEAVE_LOCAL ? "local (decompression removed)" : "in-situ gradient")")
 if 9 in STEPS
     modal_files = Dict("$(f)_n_$(b.name)" => window_modal(win, data_folder, mean_root; field = f, band = b, grid_file,
-                                                         nmode = NMODE, windows = WINDOWS, heave = P_HEAVE)
+                                                         nmode = NMODE, windows = WINDOWS, heave = P_HEAVE, heave_local = HEAVE_LOCAL)
                        for f in MODAL_FIELDS for b in MODAL_BANDS)
 end
 

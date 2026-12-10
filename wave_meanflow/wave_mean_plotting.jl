@@ -52,13 +52,14 @@ const RUN_FILES = Dict(                                             # grid, moor
     "amazon_2700m_cmems_0801" => (grid = BASE * "input/grid/roms_cmems_grd_2700m.nc", moor = BASE * "input/grid/roms_cmems_grd_2700m_mor_edata.nc", sponge = 55),
     "design_1124_hycom_detide_2700" => (grid = BASE * "new_design_fix/roms_grd_2700m_1104.nc", moor = BASE * "new_design_fix/roms_grd_2700m_1104_mor_edata.nc", sponge = 37))
 const GRID      = RUN_FILES[RUN].grid
-const mean_root = BASE * "$RUN/meanflowdata/L72h_ov0.00"
-const fig_dir   = BASE * "figure/$RUN/wave_meanflow"
-const CHECK_DIR = expanduser("~/figure_check/$RUN")                 # nothing = no copy
+const OUT_TAG   = get(ENV, "WMF_OUT_TAG", "")                      # "_q_correct": the run's outputs in <run>_q_correct (wave_mean_flow.jl)
+const mean_root = BASE * "$RUN$OUT_TAG/meanflowdata/L72h_ov0.00"
+const fig_dir   = BASE * "figure/$RUN$OUT_TAG/wave_meanflow"
+const CHECK_DIR = expanduser("~/figure_check/$RUN$OUT_TAG")         # nothing = no copy
 const BAND      = get(ENV, "WMF_PLOT_BAND", "bp9_15")               # hp28, bp9_15 (semidiurnal), hp9
 const MMAX      = parse(Int, get(ENV, "WMF_PLOT_MMAX", "4"))        # modes 0..MMAX (resolved set M = 4)
 const MASK_TAG  = get(ENV, "WMF_PLOT_MASK", "h200_sp$(RUN_FILES[RUN].sponge)")   # h500_sp<N>: the deep-water mask
-const MASK_H, MASK_SP = NCDataset(d -> (d.attrib["hmin"], d.attrib["sponge_points"]), BASE * "$RUN/meanflowdata/L72h_ov0.00/mask/mask_$MASK_TAG.nc")
+const MASK_H, MASK_SP = NCDataset(d -> (d.attrib["hmin"], d.attrib["sponge_points"]), mean_root * "/mask/mask_$MASK_TAG.nc")
 const MASK_TXT  = @sprintf("h ≥ %g m outside the %d-pt sponge", MASK_H, MASK_SP)
 const TWIN      = 2:9                                               # windows of the time mean (1, 10: filter edges)
 const TERMS     = ["An1", "An2", "An3", "An4", "An5", "Rn1", "Rn2", "Rn3"]
@@ -1063,7 +1064,9 @@ end
 # domain, sponge grey, outline of ZOOM_GRID; zoom = true: limits of the ZOOM_GRID outline, moorings by type.
 # Area integrals (GW) outside the sponge / inside the ZOOM_GRID outline go into the panel titles and are returned.
 # -> <fname>_full.png / <fname>_zoom<tag>.png
-function draw_pair_maps(panels, title, sub, fname; zoom = nothing, lim = 25, use_mask = false, ncol = length(panels), Vfrom = nothing)
+# vel = (u, v) east / north surface velocity at rho points (or nothing): grey arrows on every panel, as fig_budget_speed
+function draw_pair_maps(panels, title, sub, fname; zoom = nothing, lim = 25, use_mask = false, ncol = length(panels), Vfrom = nothing,
+                        vel = nothing, smax = 1.0)
     lon, lat, h = NCDataset(g -> (mod.(Float64.(g["lon_rho"][:, :]), 360), Float64.(g["lat_rho"][:, :]), Float64.(g["h"][:, :])), GRID)
     sp, dA = NCDataset(d -> ((d["sponge"][:, :] .== 1) .| (d["edge"][:, :] .== 1), Float64.(d["dA"][:, :])),
                        joinpath(mean_root, "mask", "mask_$MASK_TAG.nc")); s = Int(MASK_SP)
@@ -1094,6 +1097,14 @@ function draw_pair_maps(panels, title, sub, fname; zoom = nothing, lim = 25, use
         contour!(ax, lon, lat, h; levels = [200, 500, 1000, 3000], color = (:black, 0.35), linewidth = 0.5)
         zoom === nothing || contour!(ax, lon, lat, h; levels = [3500], color = colorant"#00a651", linewidth = 0.6)    # the rise
         lines!(ax, bx, by; color = :black, linewidth = 1.2)
+        if vel !== nothing
+            st = zoom === nothing ? 34 : 22; um, vm = vel; spd = hypot.(um, vm)
+            inb(i) = zoom === nothing || (minimum(bx) - 0.1 <= lon[i] <= maximum(bx) + 0.1 && minimum(by) - 0.1 <= lat[i] <= maximum(by) + 0.1)
+            I = [i for i in CartesianIndices(lon)[1:st:end, 1:st:end] if isfinite(um[i]) && inb(i)]
+            ls = 0.9 * st * 2.7 / 111 / smax; cap = [min(1, smax / max(spd[i], eps())) for i in I]
+            arrows2d!(ax, lon[I], lat[I], cap .* ls .* um[I], cap .* ls .* vm[I]; color = (:gray35, 0.9), shaftwidth = 0.6,
+                      minshaftlength = 1.5, tipwidth = 3, tiplength = 2.5)
+        end
         if zoom === nothing
             add_moorings!(ax; ms = 3, alpha = 0.5)
         else
@@ -1149,6 +1160,29 @@ if "anrnmap" in FIGS
         fig_anrn_maps(; n)
     end
 end
+
+# ---------------------------------------------------------------- A_n, R_n and the three-way EC_n of mode n
+# as fig_anrn_maps plus (c) EC_n = Σₘ (EC1 + EC2 + EC3)[m,n]: the mean-flow exchanges that are not in TC (EC1 KE, EC2 APE:
+# U across changing φ, N²Φ; EC3: vertical shear with the full modal w). Same colour range as fig_anrn_maps (from A, R).
+# -> anrnec_mode<n>_<band>_<mask>_full.png / _zoom<tag>.png
+function fig_anrnec_maps(band = BAND; n = 1)
+    A = anrn_map(band, ["An1", "An2", "An3", "An4", "An5"], n); R = anrn_map(band, ["Rn1", "Rn2", "Rn3"], n)
+    EC = anrn_map(band, ["EC1", "EC2", "EC3"], n)
+    mk = NCDataset(d -> d["mask"][:, :] .== 1, joinpath(mean_root, "mask", "mask_$MASK_TAG.nc"))
+    lim = haskey(ENV, "WMF_ANRN_LIM") ? parse(Float64, ENV["WMF_ANRN_LIM"]) :
+          round(1e3 * quantile(abs.(filter(isfinite, [A[mk]; R[mk]])), 0.98); sigdigits = 1)
+    for zoom in (nothing, true)
+    V = draw_pair_maps([("(a) advection A$n = Σₘ An[m,$n]", A), ("(b) production R$n = Σₘ Rn[m,$n]", R),
+                        ("(c) three-way EC$n = Σₘ (EC1+EC2+EC3)[m,$n]", EC)],
+                       "Mode-$n advection, production and three-way exchange, $band, mean of windows $(first(TWIN))–$(last(TWIN))",
+                       "An = An1+An2+An3+An4+An5, Rn = Rn1+Rn2+Rn3, EC = EC1+EC2+EC3 (mean-flow exchanges not in TC), summed over m = 0–10 into mode $n\nred: mode $n gains, blue: mode $n loses",
+                       "anrnec_mode$(n)_$(band)_$(MASK_TAG)"; zoom, lim, use_mask = true)
+    @printf("%s mode %d, %s: A %.3f GW, R %.3f GW, EC %.3f GW, A+R+EC %.3f GW (colour ±%g mW m-2)\n", band, n,
+            zoom === nothing ? "full" : "zoom", V..., sum(V), lim)
+    GC.gc()
+    end
+end
+"anrnecmap" in FIGS && foreach(n -> fig_anrnec_maps(; n), parse.(Int, split(get(ENV, "WMF_ANRN_MODES", "1"), ",")))
 
 # ---------------------------------------------------------------- Fig 13e: A_n, R_n split into self / sym / anti maps
 # gain of mode n = Σ_m X[m,n] = self X[n,n] + sym Σ_{m≠n} (X[m,n] + X[n,m])/2 + anti Σ_{m≠n} (X[m,n] − X[n,m])/2
@@ -1363,7 +1397,7 @@ end
 
 # ---------------------------------------------------------------- Fig 13f: mode-n budget maps (as Fig. 6 of the paper)
 # dE_n/dt = −∇·F_n + A_n + R_n + EC_n + WI_n + D_n (Fns.jl), every term Σ_{m=0..10} X[m,n], > 0: mode n gains.
-# (a) −∇·F_n  (b) TC[0,n]  (c) Σ_{m≥1, m≠n} TC[m,n] (= −Σ TC[n,m])  (d) A_n + R_n
+# (a) −∇·F_n  (b) TC[0,n]  (c) Σ_{m≥1, m≠n} TC[m,n] (= −Σ TC[n,m]; red = gain in every panel)  (d) A_n + R_n
 # (e) all sources = A_n + R_n + Σ_m TC[m,n] + Σ_m (EC1+EC2+EC3)[m,n] + WI_n   (f) D_n = dE_n/dt + ∇·F_n − (e)
 # time mean of windows TWIN, shown and integrated over the mask. -> budget_maps_mode<n>_<band>_<mask>_full.png / _zoom<tag>.png
 function flux_map(band, var, n; windows = TWIN)
@@ -1410,7 +1444,7 @@ function fig_budget_maps(band = BAND; n = 1)
         d = joinpath(mean_root, "TC_$band"); f = joinpath(d, first(filter(x -> occursin(@sprintf("_win%03d_", w), x), readdir(d))))
         G .+= NCDataset(ds -> Float64.(ds["TC_$band"].var[:, :, 1, n+1]), f) ./ length(TWIN)
     end
-    S = G .- TCall                                                    # Σ_{m≥1} TC[n,m] = −Σ_{m≥1} TC[m,n] (antisymmetric, TC[n,n] = 0): mode n → other modes
+    S = TCall .- G                                                    # Σ_{m≥1} TC[m,n]: other modes → mode n (> 0: mode n gains, as every panel)
     src = AR .+ TCall .+ EC .+ ifelse.(isnan.(WI), 0.0, WI)
     D = dEdt .- mdivF .- src
     σkm = parse(Float64, get(ENV, "WMF_BUDMAP_SMOOTH", "0"))             # Gaussian σ [km]; 0 = no smoothing
@@ -1426,14 +1460,21 @@ function fig_budget_maps(band = BAND; n = 1)
                "λ 63 km ×$(@sprintf("%.0e", exp(-2π^2 * σkm^2 / 63^2)))); GW: of the unsmoothed maps (smoothing does not keep area integrals)"
     end
     panels = [("(a) flux convergence −∇·F$n", mdivF), ("(b) generation TC[0,$n]", G),
-              ("(c) mode $n → other modes: Σₘ₌₁¹⁰ TC[$n,m]", S), ("(d) mean flow A$n + R$n", AR),
+              ("(c) other modes → mode $n: Σₘ₌₁¹⁰ TC[m,$n]", S), ("(d) mean flow A$n + R$n", AR),
               ("(e) all sources", src), ("(f) residual D$n", D)]
+    vel = nothing; atag = ""; asub = ""
+    if get(ENV, "WMF_BUDMAP_ARROWS", "0") == "1"                       # grey arrows of the surface mean flow (windows TWIN)
+        ue, vn, _, _ = surface_uv()
+        vel = (dropdims(sum(ue[:, :, TWIN]; dims = 3); dims = 3) ./ length(TWIN), dropdims(sum(vn[:, :, TWIN]; dims = 3); dims = 3) ./ length(TWIN))
+        ue = vn = nothing; atag = "_speed"
+        asub = "\ngrey arrows: surface velocity (top s-level of the window-mean U, V, windows $(first(TWIN))–$(last(TWIN))), every 34 (full) / 22 (zoom) points, capped at 1 m s⁻¹"
+    end
     for zoom in (nothing, true)
         V = draw_pair_maps(panels, "Mode-$n energy budget, $band, mean of windows $(first(TWIN))–$(last(TWIN))",
                            "dE$n/dt = −∇·F$n + A$n + R$n + Σₘ TC[m,$n] + EC + WI + D$n;  all terms Σ over m = 0–10;  TC[m,n] = from mode m into mode n\n" *
                            "red: mode $n gains, blue: mode $n loses (D < 0: dissipation);  EC = Σₘ (EC1+EC2+EC3)[m,$n] (three-way), WI: wind work\n" *
-                           "(b) barotropic → mode $n;  (c) mode $n → modes 1–10 (red: mode $n loses to them, as Siyanbola et al.);  (e) all sources = A$n + R$n + Σₘ₌₀¹⁰ TC[m,$n] + EC + WI\n(f) D$n = dE$n/dt + ∇·F$n − (e): dissipation + unresolved transfers + errors;  (e) ≈ −(a) where dE/dt and D are small" * ssub,
-                           "budget_maps_mode$(n)_$(band)_$(MASK_TAG)$(stag)"; zoom, lim, use_mask = true, ncol = 3, Vfrom = raw)
+                           "(b) barotropic → mode $n;  (c) modes 1–10 → mode $n (red: mode $n gains from them; blue: loses to them);  (e) all sources = A$n + R$n + Σₘ₌₀¹⁰ TC[m,$n] + EC + WI\n(f) D$n = dE$n/dt + ∇·F$n − (e): dissipation + unresolved transfers + errors;  (e) ≈ −(a) where dE/dt and D are small" * ssub * asub,
+                           "budget_maps_mode$(n)_$(band)_$(MASK_TAG)$(stag)$(atag)"; zoom, lim, use_mask = true, ncol = 3, Vfrom = raw, vel)
         @printf("%s mode %d, %s [GW]: -divF %.3f  TC0 %.3f  scat %.3f  A+R %.3f  sources %.3f  D %.3f\n", band, n,
                 zoom === nothing ? "full" : "zoom", V...)
         GC.gc()
@@ -1456,6 +1497,7 @@ end
 # mode n, as more terms go in (sign: D = dE/dt + ∇·F − sources):
 #   blue  D = dE/dt + ∇·F_n − WI_n − TC[0,n]
 #   green D = blue − Σ_{m=1..10} TC[m,n]
+#   orange D = green − (A_n + R_n)   (no EC_n: how much the three-way EC closes)
 #   red   D = green − (A_n + R_n + EC_n)   (= D_n of fig_budget_maps)
 # solid: unsmoothed maps; dashed: Gaussian σ = WMF_BUDSIG_SMOOTH km (default 50).
 # -> budget_sigma_<band>_<mask>.png / .txt
@@ -1482,7 +1524,7 @@ function fig_budget_sigma(band = BAND; nmax = parse(Int, get(ENV, "WMF_BUDSIG_NM
         X = NCDataset(ds -> Float64.(ds["TC_$band"].var[:, :, 1, :]), fpick(joinpath(mean_root, "TC_$band"), w))
         G === nothing ? (G = X ./ nw) : (G .+= X ./ nw)
     end
-    TCall = msum(["TC"]); AREC = msum(["An1", "An2", "An3", "An4", "An5", "Rn1", "Rn2", "Rn3", "EC1", "EC2", "EC3"])
+    TCall = msum(["TC"]); AR = msum(["An1", "An2", "An3", "An4", "An5", "Rn1", "Rn2", "Rn3"]); EC = msum(["EC1", "EC2", "EC3"])
     mk = NCDataset(d -> d["mask"][:, :] .== 1, joinpath(mean_root, "mask", "mask_$MASK_TAG.nc"))
     dA = NCDataset(d -> Float64.(d["dA"][:, :]), joinpath(mean_root, "mask", "mask_$MASK_TAG.nc"))
     lon, lat = NCDataset(g -> (mod.(Float64.(g["lon_rho"][:, :]), 360), Float64.(g["lat_rho"][:, :])), GRID)
@@ -1493,20 +1535,20 @@ function fig_budget_sigma(band = BAND; nmax = parse(Int, get(ENV, "WMF_BUDSIG_NM
                ("inside the $ztag grid", [mk[i] && bb[1] <= lon[i] <= bb[2] && bb[3] <= lat[i] <= bb[4] && inpoly(lon[i], lat[i], bx, by)
                                          for i in CartesianIndices(lon)])]
     sig(D, rg) = (ok = rg .& isfinite.(D); w = dA[ok]; x = D[ok]; μ = sum(w .* x) / sum(w); sqrt(sum(w .* (x .- μ) .^ 2) / sum(w)))
-    names = ["dE/dt + ∇·F − WI − TC[0,n]", "… − Σₘ₌₁¹⁰ TC[m,n]", "… − (Aₙ + Rₙ + ECₙ) = Dₙ"]
-    cols = [colorant"#1f4fd6", colorant"#1a9850", colorant"#d62728"]
-    S = zeros(2, 2, 3, nmax)                                          # region, raw / smoothed, curve, mode
+    names = ["dE/dt + ∇·F − WI − TC[0,n]", "… − Σₘ₌₁¹⁰ TC[m,n]", "… − (Aₙ + Rₙ), no ECₙ", "… − (Aₙ + Rₙ + ECₙ) = Dₙ"]
+    cols = [colorant"#1f4fd6", colorant"#1a9850", colorant"#f2a600", colorant"#d62728"]
+    nc = length(names); S = zeros(2, 2, nc, nmax)                                          # region, raw / smoothed, curve, mode
     for n in modes
         Db = dEdt[:, :, n+1] .+ divF[:, :, n+1] .- WI[:, :, n+1] .- G[:, :, n+1]
         Dg = Db .- (TCall[:, :, n+1] .- G[:, :, n+1])
-        Dr = Dg .- AREC[:, :, n+1]
-        for (k, D) in enumerate((Db, Dg, Dr))
+        Do = Dg .- AR[:, :, n+1]; Dr = Do .- EC[:, :, n+1]
+        for (k, D) in enumerate((Db, Dg, Do, Dr))
             Ds = gauss_smooth(D, mk, pm, pn, σkm)
             for r in 1:2
                 S[r, 1, k, n] = sig(D, regions[r][2]); S[r, 2, k, n] = sig(Ds, regions[r][2])
             end
         end
-        @printf("mode %d σ [mW m-2] full: %.3f %.3f %.3f | smoothed %.3f %.3f %.3f\n", n, (1e3 .* S[1, 1, :, n])..., (1e3 .* S[1, 2, :, n])...)
+        @printf("mode %d σ [mW m-2] full: %.3f %.3f %.3f %.3f | smoothed %.3f %.3f %.3f %.3f\n", n, (1e3 .* S[1, 1, :, n])..., (1e3 .* S[1, 2, :, n])...)
     end
     fig = Figure(; figkw(19, 9.5)..., backgroundcolor = :white)
     Label(fig[0, 1:2], "Closure of the mode-n energy budget, $band, mean of windows $(first(TWIN))–$(last(TWIN))";
@@ -1517,7 +1559,7 @@ function fig_budget_sigma(band = BAND; nmax = parse(Int, get(ENV, "WMF_BUDSIG_NM
     for r in 1:2
         ax = Axis(fig[2, r]; title = "($('a' + r - 1)) $(regions[r][1])", titlealign = :left, titlesize = 10, xlabel = "mode n",
                   ylabel = r == 1 ? "σ_D [mW m⁻²]" : "", xticks = modes, xgridvisible = false, ygridcolor = (:black, 0.08))
-        for k in 1:3
+        for k in 1:nc
             lines!(ax, modes, 1e3 .* S[r, 1, k, :]; color = cols[k], linewidth = 2, label = names[k])
             lines!(ax, modes, 1e3 .* S[r, 2, k, :]; color = cols[k], linewidth = 2, linestyle = :dash)
             scatter!(ax, modes, 1e3 .* S[r, 1, k, :]; color = cols[k], markersize = 6, strokecolor = :white, strokewidth = 1)
@@ -1530,9 +1572,9 @@ function fig_budget_sigma(band = BAND; nmax = parse(Int, get(ENV, "WMF_BUDSIG_NM
     savefig("budget_sigma_$(band)_$(MASK_TAG).png", fig)
     open(joinpath(fig_dir, "budget_sigma_$(band)_$(MASK_TAG).txt"), "w") do io
         println(io, "# σ_D [mW m-2], $band, windows $(first(TWIN))-$(last(TWIN)), mask $MASK_TAG; smoothing σ = $(round(Int, σkm)) km")
-        println(io, "# region mode  blue green red | smoothed: blue green red")
+        println(io, "# region mode  blue green orange(A+R, no EC) red | smoothed: blue green orange red")
         for r in 1:2, n in modes
-            @printf(io, "%-6s %2d  %8.4f %8.4f %8.4f | %8.4f %8.4f %8.4f\n", r == 1 ? "full" : "zoom", n,
+            @printf(io, "%-6s %2d  %8.4f %8.4f %8.4f %8.4f | %8.4f %8.4f %8.4f %8.4f\n", r == 1 ? "full" : "zoom", n,
                     (1e3 .* S[r, 1, :, n])..., (1e3 .* S[r, 2, :, n])...)
         end
     end
@@ -2033,6 +2075,43 @@ function fig_meanflow_surface()
     end
 end
 "msurf" in FIGS && fig_meanflow_surface()
+
+# surface mean flow over the windows TWIN only (2–9, as the budget and flux maps), one panel, colour bar below (as
+# flux_map_bands.jl), larger fonts. -> meanflow_surface_win02-09_full.png / _zoom<grid>.png
+function fig_meanflow_twin(; fs = 18)
+    lon, lat, h, mr = NCDataset(g -> (mod.(Float64.(g["lon_rho"][:, :]), 360), Float64.(g["lat_rho"][:, :]), Float64.(g["h"][:, :]),
+                                      g["mask_rho"][:, :] .== 1), GRID)
+    ue, vn, t0, nw = surface_uv()
+    u = dropdims(sum(ue[:, :, TWIN]; dims = 3); dims = 3) ./ length(TWIN); v = dropdims(sum(vn[:, :, TWIN]; dims = 3); dims = 3) ./ length(TWIN)
+    ue = vn = nothing; sp = hypot.(u, v)
+    smax = 1.0                                                                            # m s-1, as the 30-day figure
+    bx, by = grid_outline(ZOOM_GRID); ztag = replace(splitext(basename(ZOOM_GRID))[1], "roms_grd_" => "")
+    ttl = @sprintf("Surface mean flow, windows %d–%d: %s – %s", first(TWIN), last(TWIN), Dates.format(t0[first(TWIN)], "mm-dd"),
+                   Dates.format(t0[last(TWIN)] + Hour(72), "mm-dd"))
+    for zoom in (false, true)
+        st = zoom ? 14 : 18
+        lims = zoom ? (minimum(bx) - 0.1, maximum(bx) + 0.1, minimum(by) - 0.1, maximum(by) + 0.1) :
+                      (extrema(lon[mr])..., extrema(lat[mr])...)
+        fig = Figure(size = (700, 800), fontsize = fs)
+        ax = topdown_axis(fig[1, 1]; title = ttl, titlesize = fs, titlealign = :left)
+        hm = plot_curvilinear!(ax, lon, lat, sp; colormap = SPEED_CMAP, colorrange = (0, smax), nan_color = RGBf(0.86, 0.86, 0.86),
+                               highclip = SPEED_CMAP[end])
+        contour!(ax, lon, lat, h; levels = [200, 1000, 3000], color = (:black, 0.3), linewidth = 0.5)
+        zoom && contour!(ax, lon, lat, h; levels = [3500], color = colorant"#00a651", linewidth = 0.7)
+        lines!(ax, bx, by; color = :black, linewidth = 1.5)
+        inb(i) = lims[1] <= lon[i] <= lims[2] && lims[3] <= lat[i] <= lims[4]
+        I = [i for i in CartesianIndices(lon)[1:st:end, 1:st:end] if mr[i] && isfinite(u[i]) && inb(i)]
+        ls = 0.9 * st * 2.7 / 111 / smax
+        cap = [min(1, smax / max(sp[i], eps())) for i in I]
+        arrows2d!(ax, lon[I], lat[I], cap .* ls .* u[I], cap .* ls .* v[I]; color = :black, shaftwidth = 1,
+                  minshaftlength = 1.5, tipwidth = 5, tiplength = 4.5)
+        add_moorings_typed!(ax)
+        limits!(ax, lims...)
+        Colorbar(fig[2, 1], hm; vertical = false, label = "speed (m s⁻¹)", flipaxis = false, width = Relative(0.8))
+        savefig(@sprintf("meanflow_surface_win%02d-%02d", first(TWIN), last(TWIN)) * (zoom ? "_zoom$(ztag).png" : "_full.png"), fig)
+    end
+end
+"msurftwin" in FIGS && fig_meanflow_twin()
 
 # ---------------------------------------------------------------- budget terms with the surface mean flow
 # 2 x 3 maps, time mean of TWIN, budget terms over the mask (as fig_budget_maps; WMF_BUDMAP_SMOOTH: Gaussian σ km, GW of

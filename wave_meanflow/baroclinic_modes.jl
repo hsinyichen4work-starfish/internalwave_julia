@@ -46,7 +46,11 @@ end
 # heaved at fixed z adds p′ = ζ P̂(z), P̂(z) = (g/H) ∫_z^0 (−∂ρ̄/∂z′)(z′ + h) dz′. Not depth-uniform, so p_bc keeps it
 # (φ0 = 1 is the free-surface mode 0 only to O(N²H/g)); its mode-n part is Kn ζ_wave, Kn = (1/H) ∫ P̂ φn dz.
 # K (nx, ny, nmode) from the window mean density ρ̄ (the one p_wave is built from) on the levels of zeta_window.
-function heave_K(ρbar, ζbar, h, z0, dz0, φ; g = 9.81)
+# ρ1 = window mean of the his rho (density at surface pressure) or nothing. With ρ1 (ρ̄ the in-situ rhoi_window), the
+# s-level follows the parcel under the lift: T, S fixed, only dpth moves, so its in-situ density changes by −c ξ,
+# c = ∂ρ_is/∂dpth|_{T,S} = qp1 (1 − 2 qp2 dpth), qp1 dpth (1 − qp2 dpth) = ρ̄ − ρ̄1 (insitu_rho.jl). The heave at fixed z
+# is then (−∂zρ̄ − c) ξ (locally referenced, ≈ ρ0 N²/g; heave_compress.jl: K_n within ~1% of TEOS-10 N²), not −∂zρ̄ ξ.
+function heave_K(ρbar, ζbar, h, z0, dz0, φ; g = 9.81, ρ1 = nothing)
     nx, ny, N = size(ρbar); nm = size(φ, 4)
     K = zeros(Float32, nx, ny, nm); zr = zeros(N); Hz = zeros(N); q = zeros(N); P = zeros(N)
     @inbounds for j in 1:ny, i in 1:nx
@@ -56,6 +60,11 @@ function heave_K(ρbar, ζbar, h, z0, dz0, φ; g = 9.81)
         all(k -> isfinite(r(k)), 1:N) || continue
         q[1] = -(r(2) - r(1)) / (zr[2] - zr[1]); q[N] = -(r(N) - r(N-1)) / (zr[N] - zr[N-1])
         for k in 2:N-1; q[k] = -(r(k+1) - r(k-1)) / (zr[k+1] - zr[k-1]); end
+        if ρ1 !== nothing                                                  # remove the parcel's decompression
+            for k in 1:N
+                dp = -zr[k]; q[k] -= (r(k) - Float64(ρ1[i, j, k])) / (dp * (1 - EOS_QP2 * dp)) * (1 - 2EOS_QP2 * dp)
+            end
+        end
         top = 0.0
         for k in N:-1:1
             d = g * q[k] * (zr[k] + h[i, j]) / H * Hz[k]
@@ -71,8 +80,9 @@ function heave_K(ρbar, ζbar, h, z0, dz0, φ; g = 9.81)
 end
 
 # heave = name of the window-mean density for the heave correction of p (e.g. "rhoi_window"), nothing = none
+# heave_local = true: K from the locally referenced gradient (heave_K with ρ1 = rho_window), only for heave = "rhoi_window"
 function window_modal(win, data_folder, mean_root; field, band, grid_file, nmode = 10, windows = 1:win.nwin,
-                      heave = nothing, t_ref = DateTime(1994, 1, 1), verbose = true)
+                      heave = nothing, heave_local = false, t_ref = DateTime(1994, 1, 1), verbose = true)
     td = win.td
     own = wave_owner(win)
     recs_of = [findall(==(w), own) for w in 1:win.nwin]
@@ -114,7 +124,9 @@ function window_modal(win, data_folder, mean_root; field, band, grid_file, nmode
         K = nothing
         if field == "p" && heave !== nothing
             ρbar = NCDataset(d -> d[heave].var[:, :, :, 1], fwin(heave, w))
-            K = heave_K(ρbar, G.ζbar[w], G.h, G.z0, G.dz0, φ); ρbar = nothing
+            ρ1 = heave_local ? (heave == "rhoi_window" || error("heave_local needs heave = rhoi_window");
+                                NCDataset(d -> d["rho_window"].var[:, :, :, 1], fwin("rho_window", w))) : nothing
+            K = heave_K(ρbar, G.ζbar[w], G.h, G.z0, G.dz0, φ; ρ1); ρbar = ρ1 = nothing
             verbose && @printf("  window %d: heave correction from %s, median K1/(ρ0 g) %.5f\n", w, heave,
                                median(filter(!iszero, K[:, :, 1])) / (rho0 * g))
         end
@@ -123,7 +135,8 @@ function window_modal(win, data_folder, mean_root; field, band, grid_file, nmode
         try
             NCDataset(fo * ".tmp", "c"; attrib = ["title" => "$nout: $(field)_bc = $nw $(field == "p" ? "+ rho0 g $nzw " : "")− $nb projected on the $nmode vertical modes of the window",
                                                  "modes_file" => fwin(mtag, w), "window" => w, "nmode" => nmode,
-                                                 "heave_correction" => K === nothing ? "none" : "p_n − K_n zeta_wave, K_n from $heave (heave_K)",
+                                                 "heave_correction" => K === nothing ? "none" : "p_n − K_n zeta_wave, K_n from $heave (heave_K)" *
+                                                     (heave_local ? ", locally referenced: −∂zρ̄ − ∂ρ_is/∂dpth|TS (rho_window)" : ", in-situ gradient"),
                                                  "created" => string(now())]) do ds
                 defDim(ds, "xi_rho", nx); defDim(ds, "eta_rho", ny); defDim(ds, "mode", nmode)
                 defDim(ds, "time", length(rs)); defDim(ds, "one", 1)
