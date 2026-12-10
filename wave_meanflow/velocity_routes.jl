@@ -242,4 +242,96 @@ elseif HR_STAGE == "plot"
         savefig("velocity_routes_$(HR_BAND)_win$(w).png", fig)
     end
     vr_plot()
+
+elseif HR_STAGE == "plotp"
+    # same layout as heave_routes.jl (pressure), one figure per component: M2 maps of u1_z, u1_z + L1 ζ_wave, u1_σ,
+    # (c) − (b); their 2D spectra; hourly u1_σ − u1_z vs L1 ζ_wave
+    include("/home/hchen54/internalwave_julia/wave_meanflow/mode1_fft.jl")
+    function vr_plot_p(comp = "u"; w = HR_WIN)
+        S = deserialize(vr_file(mean_root)); ix, jy = S.box; nx, ny = length(ix), length(jy); m = S.ok
+        Z, Sg, L = comp == "u" ? (S.U1z, S.U1s, S.L1u) : (S.V1z, S.V1s, S.L1v)
+        Z = 100 .* Z; Sg = 100 .* Sg; Ph = 100 .* L .* S.ζw                 # cm/s
+        routes = ["fixed z (no correction)" => Z, "fixed z + L1 ζ_wave" => Z .+ Ph, "s-level $(comp)′_σ" => Sg]
+        pv(X) = vec(X[repeat(m, 1, 1, size(X, 3))])
+        rrms(a, b) = sqrt(sum(abs2, pv(a) .- pv(b)) / sum(abs2, pv(b)))
+        function reg(y, x)
+            yv, xv = pv(y), pv(x); β = sum(yv .* xv) / sum(xv .^ 2)
+            β, 1 - sum(abs2, yv .- β .* xv) / sum(abs2, yv .- mean(yv))
+        end
+        βd, Rd = reg(Sg .- Z, Ph)
+        βs, Rs = reg(Sg, Z .+ Ph)
+
+        t = Dates.value.(S.t .- S.t[1]) ./ 1000
+        Gm = hcat(ones(length(t)), cos.(OMEGA .* t), sin.(OMEGA .* t)); Gp = (Gm' * Gm) \ Gm'
+        amp(X) = [m[i, j] ? (c = Gp * X[i, j, :]; complex(c[2], c[3])) : 0.0im for i in 1:nx, j in 1:ny]
+        A = [amp(X) for (_, X) in routes]
+        h, pm, pn, ang, latg = NCDataset(g -> (Float64.(g["h"][:, :]), Float64.(g["pm"][:, :]), Float64.(g["pn"][:, :]),
+                                               Float64.(g["angle"][:, :]), Float64.(g["lat_rho"][:, :])), GRID)
+        dx = mean(1 ./ pm[ix, jy][m]); dy = mean(1 ./ pn[ix, jy][m]); a = mean(ang[ix, jy][m])
+        c1 = NCDataset(d -> median(filter(isfinite, Float64.(d["c"].var[:, :, 1][ix, jy][m]))), winfile("modes10", w))
+        fcor = 2 * 7.2921e-5 * sind(median(latg[ix, jy][m])); k1 = sqrt(OMEGA^2 - fcor^2) / c1 / (2π) * 1e5
+        kxi = fftfreq(nx, 1 / dx) .* 1e5; keta = fftfreq(ny, 1 / dy) .* 1e5
+        ke = fftshift([kx * cos(a) - ky * sin(a) for kx in kxi, ky in keta]); kn = fftshift([kx * sin(a) + ky * cos(a) for kx in kxi, ky in keta])
+        taper = [sin(π * (i - 0.5) / nx)^2 * sin(π * (j - 0.5) / ny)^2 for i in 1:nx, j in 1:ny]
+        Sp = [abs2.(fftshift(fft(X .* taper))) for X in A]
+        kk = hypot.(ke, kn); low = kk .< 0.5k1; ring = 0.6k1 .< kk .< 1.4k1
+        smax = maximum(Sp[1][kk .> 0.15])
+        lowp = [sum(s[low]) / sum(Sp[1][low]) for s in Sp]; ringp = [sum(s[ring]) / sum(Sp[1][ring]) for s in Sp]
+
+        txt = joinpath(fig_dir, "velocity_routes_p_$(comp)_$(HR_BAND)_win$(w).txt")
+        open(txt, "w") do io
+            for o in (io, stdout)
+                println(o, "# two routes to $(comp)1 ($HR_BAND, window $w, box h ≥ $(Int(HR_HMIN)) m outside the sponge, $(count(m)) columns x $(size(Z, 3)) h)")
+                @printf(o, "%s1_σ − %s1_z on L1 ζ_wave:   slope %.2f  R² %.2f\n", comp, comp, βd, Rd)
+                @printf(o, "%s1_σ on %s1_z + L1 ζ_wave:   slope %.2f  R² %.2f\n", comp, comp, βs, Rs)
+                @printf(o, "rel. rms diff %s1_σ vs %s1_z + L1 ζ %.3f,  vs %s1_z %.3f\n", comp, comp, rrms(Sg, Z .+ Ph), comp, rrms(Sg, Z))
+                @printf(o, "rms: %s1_z %.3f cm/s, L1 ζ_wave %.4f cm/s, %s1_σ %.3f cm/s\n", comp, sqrt(mean(abs2, pv(Z))), sqrt(mean(abs2, pv(Ph))), comp, sqrt(mean(abs2, pv(Sg))))
+                println(o, "M2 spectrum, power relative to 'fixed z (no correction)':")
+                for (q, (nm, _)) in enumerate(routes)
+                    @printf(o, "  %-26s  k ≈ 0 (|k| < 0.5 k1): %.3f    mode-1 ring (0.6-1.4 k1): %.3f\n", nm, lowp[q], ringp[q])
+                end
+            end
+        end
+        CHECK_DIR === nothing || cp(txt, joinpath(CHECK_DIR, basename(txt)); force = true)
+
+        lon = mod.(NCDataset(g -> Float64.(g["lon_rho"][ix, jy]), GRID), 360); lat = NCDataset(g -> Float64.(g["lat_rho"][ix, jy]), GRID)
+        fig = Figure(size = (1500, 820), fontsize = 11)
+        Label(fig[0, 1:5], "Two routes to the mode-1 velocity $(comp)1: fixed z plus the heave (pipeline + L1 ζ) vs $(comp)′ on the s-levels, $HR_BAND, window $w";
+              halign = :left, font = :bold, fontsize = 13)
+        Label(fig[1, 1:5], "row 1: Re $(uppercase(comp))1, the M2 amplitude of $(comp)1 (cm s⁻¹);  row 2: log10 of its 2D power, one scale (relative to the max of (a));  " *
+              "dashed ring: mode-1 wavenumber, dotted: 0.5 k1\n" *
+              "$(comp)′_σ − $(comp)′_z = Ū_z ξ,  ξ = ζ (z + h)/H  ->  $(comp)1_σ − $(comp)1_z ≈ L1 ζ_wave,  L1 = (1/H) ∫ Ū_z (z + h)/H φ1 dz;   " *
+              @sprintf("%s1_σ − %s1_z on L1 ζ_wave: slope %.2f, R² %.2f;   %s1_σ on %s1_z + L1 ζ_wave: slope %.2f, R² %.2f", comp, comp, βd, Rd, comp, comp, βs, Rs);
+              halign = :left, justification = :left, fontsize = 10, color = :gray35)
+        lim = 0.8 * maximum(abs, real.(A[1][m]))
+        θ = range(0, 2π, 200)
+        tl = [("(a) fixed z, no correction", "(e) k ≈ 0 power ×1.00"),
+              ("(b) fixed z + L1 ζ_wave", @sprintf("(f) k ≈ 0 power ×%.2f", lowp[2])),
+              ("(c) s-level $(comp)′_σ", @sprintf("(g) k ≈ 0 power ×%.2f", lowp[3]))]
+        local hm, hs
+        for q in 1:3
+            ax = Axis(fig[2, q]; title = tl[q][1], titlealign = :left, aspect = DataAspect(), xlabel = "lon", ylabel = q == 1 ? "lat" : "")
+            hm = surface!(ax, lon, lat, zeros(nx, ny); color = ifelse.(m, real.(A[q]), NaN), shading = NoShading, colormap = :balance, colorrange = (-lim, lim))
+            q > 1 && hideydecorations!(ax; ticks = false, ticklabels = false)
+            ax2 = Axis(fig[3, q]; title = tl[q][2], titlealign = :left, aspect = DataAspect(), xlabel = "k east (cyc / 100 km)",
+                       ylabel = q == 1 ? "k north (cyc / 100 km)" : "", limits = (-2, 2, -2, 2))
+            hs = surface!(ax2, ke, kn, zeros(nx, ny); color = log10.(Sp[q] ./ smax), shading = NoShading, colormap = :viridis, colorrange = (-3, 0))
+            lines!(ax2, k1 .* cos.(θ), k1 .* sin.(θ); color = :white, linestyle = :dash)
+            lines!(ax2, 0.5k1 .* cos.(θ), 0.5k1 .* sin.(θ); color = :white, linestyle = :dot)
+        end
+        ax = Axis(fig[2, 4]; title = "(d) (c) − (b)", titlealign = :left, aspect = DataAspect(), xlabel = "lon")
+        surface!(ax, lon, lat, zeros(nx, ny); color = ifelse.(m, real.(A[3] .- A[2]), NaN), shading = NoShading, colormap = :balance, colorrange = (-lim, lim))
+        hideydecorations!(ax; ticks = false, ticklabels = false)
+        Colorbar(fig[2, 5], hm; label = "Re $(uppercase(comp))1 (cm s⁻¹)")
+        ax = Axis(fig[3, 4]; title = "(h) $(comp)1_σ − $(comp)1_z vs L1 ζ_wave (hourly)", titlealign = :left,
+                  xlabel = "L1 ζ_wave (cm s⁻¹)", ylabel = "$(comp)1_σ − $(comp)1_z (cm s⁻¹)")
+        idx = findall(m)[1:max(1, count(m) ÷ 4000):end]
+        xs = vec([Ph[I, n] for I in idx, n in 1:size(Ph, 3)]); ys = vec([Sg[I, n] - Z[I, n] for I in idx, n in 1:size(Ph, 3)])
+        scatter!(ax, xs, ys; markersize = 1.5, color = (:black, 0.15))
+        r = maximum(abs, xs); lines!(ax, [-r, r], [-r, r]; color = :tomato, linewidth = 1.5, label = "1 : 1")
+        axislegend(ax; position = :lt, framevisible = false)
+        Colorbar(fig[3, 5], hs; label = "log10 power")
+        savefig("velocity_routes_p_$(comp)_$(HR_BAND)_win$(w).png", fig)
+    end
+    foreach(vr_plot_p, ("u", "v"))
 end

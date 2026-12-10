@@ -1484,7 +1484,6 @@ function fig_budget_maps(band = BAND; n = 1)
     ig(F) = (ok = mk .& isfinite.(F); sum(F[ok] .* dA[ok]) / 1e9)
     @printf("  over the mask: dE/dt %.3f  EC %.3f  WI %.4f  TC all %.3f GW\n", ig(dEdt), ig(EC), ig(WI), ig(TCall))
 end
-"budgetmap" in FIGS && foreach(n -> fig_budget_maps(; n), parse.(Int, split(get(ENV, "WMF_ANRN_MODES", "1"), ",")))
 "scatter" in FIGS && foreach(n -> fig_scatter_regions(; n), parse.(Int, split(get(ENV, "WMF_ANRN_MODES", "1"), ",")))
 # WMF_SCAT_LH: low→high mode splits, e.g. "1-4:5-10,1-2:3-4" (low modes : high modes)
 mrange(t) = (a = parse.(Int, split(t, "-")); a[1]:a[end])
@@ -2112,6 +2111,7 @@ function fig_meanflow_twin(; fs = 18)
     end
 end
 "msurftwin" in FIGS && fig_meanflow_twin()
+"budgetmap" in FIGS && foreach(n -> fig_budget_maps(; n), parse.(Int, split(get(ENV, "WMF_ANRN_MODES", "1"), ",")))
 
 # ---------------------------------------------------------------- budget terms with the surface mean flow
 # 2 x 3 maps, time mean of TWIN, budget terms over the mask (as fig_budget_maps; WMF_BUDMAP_SMOOTH: Gaussian σ km, GW of
