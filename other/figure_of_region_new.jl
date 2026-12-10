@@ -101,13 +101,14 @@ moor_label_left = ("french", "M1", "CPIES1", "CPIES5", "CPIES9")
 # marks every mooring on the map; z = 0 puts them on the same flat plane as
 # plot_curvilinear!'s surface, and overdraw keeps them from being hidden
 # behind that surface. text! writes each mooring's own name next to its marker.
-function add_mooring!(ax; labels = true, scale = 1)
+# legend_names renames a group in the legend, e.g. Dict("M" => "M moorings")
+function add_mooring!(ax; labels = true, scale = 1, legend_names = Dict{String,String}())
     for g in unique(moor_group)
         k = findall(==(g), moor_group)
         st = get(moor_style, g, (marker = :rect, markersize = 6, color = :white))
         scatter!(ax, Point3f.(moor_lon[k], moor_lat[k], 0);
                  marker = st.marker, markersize = scale * st.markersize, color = st.color,
-                 strokecolor = :black, strokewidth = 0.75, overdraw = true, label = g)
+                 strokecolor = :black, strokewidth = 0.75, overdraw = true, label = get(legend_names, g, g))
     end
     labels || return
     for (n, lon, lat) in zip(moor_name, moor_lon, moor_lat)
@@ -253,20 +254,24 @@ npts(lon) = "$(size(lon, 1) - 2) × $(size(lon, 2) - 2)"
 npts300 = "$(round(Int, (size(lon_rho_roms100, 1) - 2) * 100 / 300)) × $(round(Int, (size(lon_rho_roms100, 2) - 2) * 100 / 300))"
 println("orange region at 300 m: ", npts300)
 fig = Figure(; figkw(18, 17.2)...)
-ax = topdown_axis3(fig[1, 1]; title = "Bathymetry, test region")
+ax = topdown_axis3(fig[1, 1]; title = "Model domains")
 sp = plot_curvilinear!(ax, lon_rho_27, lat_rho_27, -h;
                        colormap = :deep, colorrange = (0, 5500), nan_color = :gray80)
 Colorbar(fig[1, 2], sp, label = "Depth (m)")
-for (lon, lat, color, linestyle, label) in
-        ((lon_rho_roms_ext200, lat_rho_roms_ext200, :green, :solid, "2700m ROMS ($(nx_2700_200) × $(ny_2700_200) grid points)"),
-         (lon_rho_roms_red50, lat_rho_roms_red50, :red,    :solid,  "900m ROMS, +$(round(Int, n_red * 0.9)) km all sides ($(npts(lon_rho_roms_red50)) grid points)"),
-         (lon_rho_roms100,    lat_rho_roms100,    :orange, :solid, "100m resolution ROMS ($(npts(lon_rho_roms100)) grid points)"))
-    lon_b, lat_b = grid_boundary(lon, lat)
-    lines!(ax, lon_b, lat_b, zeros(length(lon_b)); color, linestyle, linewidth = 1, label)
+# legend order follows this list: coarsest to finest. The 2700 m outline is drawn
+# thicker so it stands out as the outermost model.
+lon_b27, lat_b27 = grid_boundary(lon_rho_roms_ext200, lat_rho_roms_ext200)
+lon_b9,  lat_b9  = grid_boundary(lon_rho_roms_red50, lat_rho_roms_red50)
+lon_b1,  lat_b1  = grid_boundary(lon_rho_roms100, lat_rho_roms100)
+for (lon_b, lat_b, color, linewidth, label) in
+        ((lon_b27,  lat_b27,  :green,  3, "2700m ROMS ($(nx_2700_200) × $(ny_2700_200) grid points)"),
+         (lon_b9,   lat_b9,   :red,    1, "900m ROMS ($(npts(lon_rho_roms_red50)) grid points)"),
+         (lon_cyan, lat_cyan, :blue,   1, "300m ROMS ($(nx_cyan) × $(ny_cyan) grid points)"),
+         (lon_b1,   lat_b1,   :orange, 1, "100m ROMS ($(npts(lon_rho_roms100)) grid points)"))
+    lines!(ax, lon_b, lat_b, zeros(length(lon_b)); color, linewidth, label)
 end
-lines!(ax, lon_cyan, lat_cyan, zeros(length(lon_cyan)); color = :blue, linewidth = 1,
-       label = "300m ROMS, new ($(nx_cyan) × $(ny_cyan) grid points)")
-add_mooring!(ax; labels = false, scale = 0.6)
+add_mooring!(ax; labels = false, scale = 0.6,
+             legend_names = Dict("M" => "M moorings", "french" => "French mooring"))
 Legend(fig[2, 1:2], ax; orientation = :horizontal, nbanks = 4, framevisible = false)
 ax.protrusions = (30, 30, 50, 30)
 figsave(joinpath(figure_path, "regiontest.png"), fig)
