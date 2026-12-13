@@ -1065,8 +1065,11 @@ end
 # Area integrals (GW) outside the sponge / inside the ZOOM_GRID outline go into the panel titles and are returned.
 # -> <fname>_full.png / <fname>_zoom<tag>.png
 # vel = (u, v) east / north surface velocity at rho points (or nothing): grey arrows on every panel, as fig_budget_speed
+# tick labels in degrees with hemisphere: 310 -> 50°W, 4 -> 4°N, 0 -> 0°
+DEG_LON(xs) = [(l = mod(x + 180, 360) - 180; l == 0 ? "0°" : string(round(Int, abs(l)), "°", l < 0 ? "W" : "E")) for x in xs]
+DEG_LAT(ys) = [y == 0 ? "0°" : string(round(Int, abs(y)), "°", y < 0 ? "S" : "N") for y in ys]
 function draw_pair_maps(panels, title, sub, fname; zoom = nothing, lim = 25, use_mask = false, ncol = length(panels), Vfrom = nothing,
-                        vel = nothing, smax = 1.0)
+                        vel = nothing, smax = 1.0, degticks = false, cbends = nothing)
     lon, lat, h = NCDataset(g -> (mod.(Float64.(g["lon_rho"][:, :]), 360), Float64.(g["lat_rho"][:, :]), Float64.(g["h"][:, :])), GRID)
     sp, dA = NCDataset(d -> ((d["sponge"][:, :] .== 1) .| (d["edge"][:, :] .== 1), Float64.(d["dA"][:, :])),
                        joinpath(mean_root, "mask", "mask_$MASK_TAG.nc")); s = Int(MASK_SP)
@@ -1091,7 +1094,8 @@ function draw_pair_maps(panels, title, sub, fname; zoom = nothing, lim = 25, use
         r, c = 2 + (k - 1) ÷ ncol, 1 + (k - 1) % ncol; last_row = r == 1 + nrow
         ax = topdown_axis(fig[r, c]; title = ttl * @sprintf("\n%.2f GW", V[k]), titlealign = :left, titlesize = 10,
                           xlabel = last_row ? "Longitude" : "", xticklabelsvisible = last_row,
-                          ylabel = c == 1 ? "Latitude" : "", yticklabelsvisible = c == 1)
+                          ylabel = c == 1 ? "Latitude" : "", yticklabelsvisible = c == 1,
+                          (degticks ? (; xtickformat = DEG_LON, ytickformat = DEG_LAT) : (;))...)
         hm = plot_curvilinear!(ax, lon, lat, ifelse.(sp, NaN, 1e3 .* F); colormap = Reverse(:RdBu), colorrange = (-lim, lim),
                                nan_color = RGBf(0.86, 0.86, 0.86), highclip = colorant"#67001f", lowclip = colorant"#053061")
         contour!(ax, lon, lat, h; levels = [200, 500, 1000, 3000], color = (:black, 0.35), linewidth = 0.5)
@@ -1115,6 +1119,10 @@ function draw_pair_maps(panels, title, sub, fname; zoom = nothing, lim = 25, use
         end
     end
     Colorbar(fig[2:1+nrow, ncol + 1], hm; label = "mW m⁻²", labelsize = 9, ticklabelsize = 8, width = 8)
+    if cbends !== nothing                                              # words at the colorbar ends, e.g. ("mode 1 gains", "mode 1 loses")
+        Label(fig[2, ncol + 1, Top()], cbends[1]; fontsize = 8, font = :bold, color = colorant"#67001f", padding = (0, 0, 4, 0))
+        Label(fig[1 + nrow, ncol + 1, Bottom()], cbends[2]; fontsize = 8, font = :bold, color = colorant"#053061", padding = (0, 0, 0, 4))
+    end
     colgap!(fig.layout, 8); rowgap!(fig.layout, 2)
     savefig(fname * (zoom === nothing ? "_full.png" : "_zoom$(ztag).png"), fig)
     return V
@@ -1485,6 +1493,26 @@ function fig_budget_maps(band = BAND; n = 1)
     @printf("  over the mask: dE/dt %.3f  EC %.3f  WI %.4f  TC all %.3f GW\n", ig(dEdt), ig(EC), ig(WI), ig(TCall))
 end
 "scatter" in FIGS && foreach(n -> fig_scatter_regions(; n), parse.(Int, split(get(ENV, "WMF_ANRN_MODES", "1"), ",")))
+# ---------------------------------------------------------------- Fig 13e3: mode-n scattering, 3 maps (red: mode n gains)
+# (a) topography Σ_{m≠0,n} TC[m,n]  (b) mean-flow advection part A_n anti, m ≠ 0, n  (c) production part R_n anti, m ≠ 0, n
+# (the maps of fig_scatter_regions with the sign flipped: gain of mode n); green 3500 m contour, grey arrows of the surface
+# mean flow (windows TWIN), tick labels in °W / °N.  -> scatter3_mode<n>_<band>_<mask>_full.png / _zoom<tag>.png
+function fig_scatter3(band = BAND; n = 1, lim = 10)
+    Tsc, Asc, Rsc, _, _, _ = scatter_maps(band, n)
+    panels = [("(a) Topography", .-Tsc), ("(b) Mean flow: advection part", .-Asc), ("(c) Mean flow: production part", .-Rsc)]
+    ue, vn, _, _ = surface_uv()
+    vel = (dropdims(sum(ue[:, :, TWIN]; dims = 3); dims = 3) ./ length(TWIN), dropdims(sum(vn[:, :, TWIN]; dims = 3); dims = 3) ./ length(TWIN))
+    ue = vn = nothing
+    for zoom in (nothing, true)
+        draw_pair_maps(panels, "Mode-$n scattering with the other baroclinic modes, $band, mean of windows $(first(TWIN))–$(last(TWIN))",
+                       "red: mode $n gains, blue: mode $n loses;  (a) Σ_{m≠0,$n} TC[m,$n];  (b) Σ_{m≠0,$n} (A[m,$n] − A[$n,m])/2, A = An1+…+An5;  " *
+                       "(c) the same for R = Rn1+Rn2+Rn3\n" *
+                       "grey arrows: surface velocity (top s-level of the window-mean U, V), every 34 (full) / 22 (zoom) points, capped at 1 m s⁻¹",
+                       "scatter3_mode$(n)_$(band)_$(MASK_TAG)"; zoom, lim, use_mask = true, vel, degticks = true,
+                       cbends = ("mode $n gains", "mode $n loses"))
+        GC.gc()
+    end
+end
 # WMF_SCAT_LH: low→high mode splits, e.g. "1-4:5-10,1-2:3-4" (low modes : high modes)
 mrange(t) = (a = parse.(Int, split(t, "-")); a[1]:a[end])
 "scatterlh" in FIGS && foreach(split(get(ENV, "WMF_SCAT_LH", "1-4:5-10,1-2:3-4"), ",")) do p
@@ -2112,6 +2140,7 @@ function fig_meanflow_twin(; fs = 18)
 end
 "msurftwin" in FIGS && fig_meanflow_twin()
 "budgetmap" in FIGS && foreach(n -> fig_budget_maps(; n), parse.(Int, split(get(ENV, "WMF_ANRN_MODES", "1"), ",")))
+"scat3" in FIGS && foreach(n -> fig_scatter3(; n), parse.(Int, split(get(ENV, "WMF_ANRN_MODES", "1"), ",")))
 
 # ---------------------------------------------------------------- budget terms with the surface mean flow
 # 2 x 3 maps, time mean of TWIN, budget terms over the mask (as fig_budget_maps; WMF_BUDMAP_SMOOTH: Gaussian σ km, GW of

@@ -7,10 +7,11 @@
 #   bash julia_wave_qcorrect.sh       (from sbatch_files/)
 set -e
 export WMF_RUN=design_1124_hycom_detide_2700 WMF_OUT_TAG=_q_correct WMF_P_HEAVE=1 WMF_HEAVE_Q=local
+# term lists go in the environment, not in --export=ALL,X=a,b: sbatch splits --export on commas (only "a" arrives)
 cd /home/hchen54/internalwave_julia/sbatch_files
 j9=$(sbatch --parsable --array=6-8 --export=ALL julia_wave_modal.sh)
-ja=$(sbatch --parsable --dependency=afterok:$j9 --export=ALL,WMF_AN_TERMS=An3,An4,An5 julia_wave_an.sh)
-jr=$(sbatch --parsable --dependency=afterok:$j9 --export=ALL,WMF_RN_TERMS=Rn3 julia_wave_rn.sh)
-je=$(sbatch --parsable --dependency=afterok:$j9 --export=ALL,WMF_EC_TERMS=EC2,TC julia_wave_ec.sh)
+ja=$(WMF_AN_TERMS=An3,An4,An5 sbatch --parsable --mem=48G --dependency=afterok:$j9 --export=ALL julia_wave_an.sh)
+jr=$(WMF_RN_TERMS=Rn3 sbatch --parsable --dependency=afterok:$j9 --export=ALL julia_wave_rn.sh)
+je=$(WMF_EC_TERMS=EC2,TC sbatch --parsable --dependency=afterok:$j9 --export=ALL julia_wave_ec.sh)
 jb=$(sbatch --parsable --dependency=afterok:$ja:$jr:$je --export=ALL julia_wave_budget.sh)
 echo "modal p $j9, An $ja, Rn $jr, EC+flux $je, budget $jb"
