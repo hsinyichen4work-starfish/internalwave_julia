@@ -19,6 +19,9 @@ Figures and the common-area comparison: DFF/m2_modes_models_plot.jl.
 
 Settings: see m2_modes_fun.jl (M2_HOST, M2_SRC, M2_T0, M2_T1, M2_NMODE, M2_CONS, M2_STRIDE, M2_OUT);
   M2_NWORK worker processes (default SLURM_CPUS_PER_TASK - 1, else 4), M2_HEAP heap hint per worker (default 6G).
+  M2_PHI0_ONLY=1: pass 1 only, then add phi0 (the mode shapes at the surface, for the internal-tide SSH
+  eta_n = p_n phi_n(0) / (rho0 g), DFF/m2_it_ssh.jl) to an existing <SRC>_modes_harmonic.nc made without it. Pass 1
+  is deterministic for the same records (window, stride), so phi0 is exactly the phi_n of the projection.
 
 Usage:
   expanse:  sbatch sbatch_files/julia_m2_modes.sh                               # ROMS_HYCOMparent, ROMS_GLORYSparent, GLORYS
@@ -26,6 +29,7 @@ Usage:
   aurelia:  cd ~/Documents/Julia
             M2_SRC=HYCOM,NCOM2700 M2_NWORK=24 nohup julia --project=. -t 8 DFF/m2_modes_models.jl > m2modes.log 2>&1 &
   test:     M2_STRIDE=10 M2_T1=2022-09-10 M2_CONS=M2,K1 ...
+  phi0:     M2_SRC=HYCOM,NCOM2700 M2_PHI0_ONLY=1 M2_NWORK=24 julia --project=. -t 8 DFF/m2_modes_models.jl
 =#
 
 using Distributed
@@ -34,6 +38,7 @@ const NWORK = parse(Int, get(ENV, "M2_NWORK", string(max(1, parse(Int, get(ENV, 
 nprocs() == 1 && NWORK > 1 && addprocs(NWORK; exeflags = ["--project=$(Base.active_project())", "--heap-size-hint=$(get(ENV, "M2_HEAP", "6G"))"])
 const FUN = joinpath(@__DIR__, "m2_modes_fun.jl")
 @everywhere include($FUN)
+const PHI0_ONLY = get(ENV, "M2_PHI0_ONLY", "0") == "1"
 println("host $HOST, $(nworkers()) workers, window $T0 .. $T1, $NMODE modes, stride $STRIDE, output $OUT")
 
 function run_source(name)
@@ -59,6 +64,24 @@ function run_source(name)
     for q in 1:NMODE
         cq = filter(isfinite, ms.c[:, :, q]); deep = filter(isfinite, ms.c[:, :, q][ms.H .> 1000])
         say(@sprintf("  mode %d: c median %.2f m/s (h > 1000 m: %.2f m/s)", q, median(cq), isempty(deep) ? NaN : median(deep)))
+    end
+    # phi_n at the surface: the top level (nk), where phi = dW/dz is constant over the layer
+    phi0 = fill(NaN, nx, ny, NMODE)
+    for j in 1:ny, i in 1:nx; ms.kb[i, j] > 0 && (phi0[i, j, :] .= ms.φ[i, j, st.nk, :]); end
+    phi0_attr = ["units" => "1", "long_name" => "mode shape phi_n at the surface (top level), (1/H) int phi_n^2 dz = 1, positive"]
+    if PHI0_ONLY
+        fout = OUT * "$(sname)_modes_harmonic$(SFX).nc"
+        isfile(fout) || error("M2_PHI0_ONLY: no $fout")
+        NCDataset(fout, "a") do ds
+            Int(ds.attrib["records"]) == nt && ds.attrib["stride"] == STRIDE ||
+                error("$fout: made from other records ($(ds.attrib["records"]) records, stride $(ds.attrib["stride"])) than now ($nt, $STRIDE)")
+            maximum(abs.(ds["lon"][:, :] .- st.lon)) < 1e-6 || error("$fout: other grid")
+            haskey(ds, "phi0") ? (ds["phi0"][:, :, :] = Float32.(phi0)) :
+                defVar(ds, "phi0", Float32.(phi0), ("xi", "eta", "mode"); attrib = phi0_attr)
+        end
+        say(@sprintf("phi0 added to %s (%.1f min)", fout, (time() - t_start) / 60))
+        @everywhere (global ST = nothing; GC.gc())
+        return
     end
     @everywhere (global MS = $ms)
 
@@ -129,6 +152,7 @@ function run_source(name)
         defVar(ds, "H", Float32.(H), ("xi", "eta"); attrib = ["units" => "m", "long_name" => "mean water depth of the model column"])
         defVar(ds, "used", Int8.(good), ("xi", "eta"); attrib = ["long_name" => "1 = column analysed"])
         defVar(ds, "c", Float32.(c), ("xi", "eta", "mode"); attrib = ["units" => "m s-1", "long_name" => "mode eigenspeed (no rotation)"])
+        defVar(ds, "phi0", Float32.(phi0), ("xi", "eta", "mode"); attrib = phi0_attr)
         defVar(ds, "amp", Float32.(amp), ("xi", "eta", "field", "con"); attrib = ["units" => "Pa (p), m s-1 (u, v)", "long_name" => "amplitude A' of the modal amplitude"], deflatelevel = 3)
         defVar(ds, "pha", Float32.(pha), ("xi", "eta", "field", "con"); attrib = ["units" => "deg", "long_name" => "phase g' relative to tc"], deflatelevel = 3)
         defVar(ds, "resid_std", Float32.(resid), ("xi", "eta", "field"); attrib = ["long_name" => "residual std of the fit"], deflatelevel = 3)
