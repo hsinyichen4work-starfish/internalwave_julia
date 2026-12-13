@@ -1102,7 +1102,9 @@ vp_mincover  = 0.7                # fraction of the window's records needed
 vp_min_x     = 5                  # transect mean: at least this many points at a depth, else NaN
 vp_xchunk    = 55                 # transect points read at a time
 vp_recompute = false
-vp_stats     = (:temp_mean, :temp_rms, :salt_mean, :salt_rms, :eke, :ke_tide)
+vp_stats     = (:temp_mean, :temp_rms, :salt_mean, :salt_rms, :eke, :ke_tide,
+                :eke_p16, :eke_p84, :ke_tide_p16, :ke_tide_p84)   # p16 / p84: spread in the window (see vp_uv_stats)
+vp_pct       = (0.16, 0.84)       # percentiles of the KE spread (= ±1σ for a normal distribution)
 french_salt_range = (34.5, 37.5)  # French CTD salinity outside this (psu): bad sample (as in mooring_comp_meanflow.jl)
 
 # bin name -> window [t0, t1): "09-01–15" -> 2022-09-01 .. 09-16, "10-16–31" -> 10-16 .. 11-01, "2022-09" -> 09-01 .. 10-01
@@ -1202,7 +1204,10 @@ function vp_ts_stats(t, T, S)
     return (; temp_mean = tm, temp_rms = tr, salt_mean = sm, salt_rms = sr)
 end
 
-# u, v (nrow, nt) on times t -> (; eke, ke_tide), each (nrow, nbin); ke_tide NaN if the step cannot resolve the band
+# u, v (nrow, nt) on times t -> (; eke, ke_tide, eke_p16, eke_p84, ke_tide_p16, ke_tide_p84), each (nrow, nbin);
+# ke_tide* NaN if the step cannot resolve the band. Spread in the window (percentiles vp_pct):
+#   eke_p16/p84      of the eddy KE e(t) = ½[(u_lp − ū_lp)² + (v_lp − v̄_lp)²]  (its window mean is eke)
+#   ke_tide_p16/p84  of the tidal KE envelope, the vp_Tlp-h low-pass of ½(u_bp² + v_bp²) (spring-neap; mean ≈ ke_tide)
 function vp_uv_stats(t, U, V)
     step = vp_step(t)
     tg, Ug = regularize(t, U, step); _, Vg = regularize(t, V, step)
@@ -1213,20 +1218,24 @@ function vp_uv_stats(t, U, V)
     if tide
         bp = SecondOrderSections(digitalfilter(Bandpass(1 / vp_Tband[2], 1 / vp_Tband[1]), Butterworth(vp_order); fs = 1 / dt))
         Ub, Vb = filt_rows(Ug, bp), filt_rows(Vg, bp)
+        Kenv = filt_rows(0.5 .* (Ub .^ 2 .+ Vb .^ 2), lp)            # tidal KE envelope
     end
     W = win_index(tg, step)
-    E = fill(NaN, size(U, 1), length(W)); K = copy(E)
+    E = fill(NaN, size(U, 1), length(W)); K = copy(E); E1 = copy(E); E2 = copy(E); K1 = copy(E); K2 = copy(E)
     for (j, (idx, nexp)) in enumerate(W), r in axes(U, 1)
         u, v = Ul[r, idx], Vl[r, idx]; ok = isfinite.(u) .& isfinite.(v)
         if count(ok) >= vp_mincover * nexp
             u, v = u[ok], v[ok]
-            E[r, j] = 0.5 * (mean((u .- mean(u)) .^ 2) + mean((v .- mean(v)) .^ 2))
+            e = 0.5 .* ((u .- mean(u)) .^ 2 .+ (v .- mean(v)) .^ 2)
+            E[r, j] = mean(e); E1[r, j], E2[r, j] = quantile(e, vp_pct)
         end
         tide || continue
         u, v = Ub[r, idx], Vb[r, idx]; ok = isfinite.(u) .& isfinite.(v)
         count(ok) >= vp_mincover * nexp && (K[r, j] = 0.5 * mean(u[ok] .^ 2 .+ v[ok] .^ 2))
+        k = filter(isfinite, Kenv[r, idx])
+        length(k) >= vp_mincover * nexp && ((K1[r, j], K2[r, j]) = quantile(k, vp_pct))
     end
-    return (; eke = E, ke_tide = K)
+    return (; eke = E, ke_tide = K, eke_p16 = E1, eke_p84 = E2, ke_tide_p16 = K1, ke_tide_p84 = K2)
 end
 
 # model `key` at station `st` -> NamedTuple of vp_stats, each (length(zg_vp), nbin); nothing if there is no file
@@ -1265,7 +1274,10 @@ function vp_transect_stats(key)
     end
 end
 
-# French mooring obs -> (; z_ts (CTD depths), temp_mean, ..., salt_rms (4, nbin), eke, ke_tide (length(zg_vp), nbin))
+# French mooring obs -> (; z_ts (nominal CTD depths), temp_mean, ..., ke_tide), each (length(zg_vp), nbin)
+# The mooring is pushed down by the current: the CTDs move ±20 m (top one 131-207 m) through the thermocline, so T, S are
+# interpolated onto the fixed z levels at every time step from the measured depths (as the ADCP bins), not kept per
+# instrument (that would inflate T_rms several-fold at 170 m). Values exist only between the instruments (~170-315 m).
 function vp_french_obs_stats()
     tc, z_ts, PT, SP = NCDataset(joinpath(french_dir, "ctd_corrected_raw.nc")) do ds
         tt = nomissing(ds["time"][:]); it = trange(tt)
@@ -1274,7 +1286,8 @@ function vp_french_obs_stats()
         bad = .!(french_salt_range[1] .<= SP .<= french_salt_range[2]) .& isfinite.(SP)
         SP[bad] .= NaN; CT[bad] .= NaN; SA[bad] .= NaN
         println("French CTD: removed $(count(bad)) samples with salinity outside $french_salt_range psu")
-        tt[it], -Float64.(nomissing(ds["nom_depth"][:], NaN)), gsw_pt_from_ct.(SA, CT), SP
+        zc = -rd("depth")                                             # measured depth of each instrument
+        tt[it], -Float64.(nomissing(ds["nom_depth"][:], NaN)), to_zg(zc, gsw_pt_from_ct.(SA, CT)), to_zg(zc, SP)
     end
     ta, U, V = NCDataset(joinpath(french_dir, "adcp_newalgo_raw_corr_angle.nc")) do ds
         tt = nomissing(ds["time"][:]); it = trange(tt)
@@ -1291,10 +1304,10 @@ function vp_cached(f, name)
     fn = joinpath(vp_cache_dir, "$name.jls")
     if !vp_recompute && isfile(fn)
         c = deserialize(fn)
-        c.bins == bins && (println("$name: from the cache $fn"); return c.data)
+        hasproperty(c, :stats) && c.bins == bins && c.stats == vp_stats && (println("$name: from the cache $fn"); return c.data)
     end
     t = time(); data = f()
-    mkpath(vp_cache_dir); serialize(fn, (; bins, data))
+    mkpath(vp_cache_dir); serialize(fn, (; bins, stats = vp_stats, data))
     println("$name: computed in $(round(time() - t, digits = 1)) s, cached in $fn")
     return data
 end
@@ -1345,7 +1358,7 @@ vp_panels = [(:temp_mean, "mean T (°C)"), (:salt_mean, "mean S (psu)"), (:eke, 
 vp_note = "T̄, S̄: window mean; rms: √⟨(T − T̄)²⟩ about the window mean (all frequencies); " *
           "EKE = ½⟨u′² + v′²⟩ of the $(round(Int, vp_Tlp))-h low-passed flow about its window mean;\n" *
           "tidal-band KE = ½⟨u² + v²⟩ of the $(round(Int, vp_Tband[1]))–$(round(Int, vp_Tband[2])) h band-passed flow " *
-          "(GLORYS: none, 6-hourly and no tides). ROMS H / G / HD: ROMS 2700m with HYCOM / GLORYS parent / HYCOM detided"
+          "(GLORYS: none, 6-hourly and no tides).\nROMS H / G / HD: ROMS 2700m with HYCOM parent / GLORYS parent / HYCOM detided"
 function plot_vp(P, j, title, fname; obs = nothing, note = "")
     ks = [k for k in vp_keys if P[k] !== nothing]
     # depth range: down to the deepest value of any profile
@@ -1365,13 +1378,11 @@ function plot_vp(P, j, title, fname; obs = nothing, note = "")
             append!(xs, filter(isfinite, x))
         end
         if obs !== nothing
-            if s in (:eke, :ke_tide)                                          # ADCP, on zg_vp
-                x = pos(obs[s][:, j])
-                any(isfinite, x) && (lines!(ax, x, zg_vp; color = :black, linewidth = 2); append!(xs, filter(isfinite, x)))
-            else                                                              # CTD, 4 depths
-                x = obs[s][:, j]; ok = isfinite.(x)
-                any(ok) && (scatterlines!(ax, x[ok], obs.z_ts[ok]; color = :black, marker = :circle, markersize = 6,
-                                          linewidth = 1.5); append!(xs, x[ok]))
+            x = pos(obs[s][:, j])                                             # ADCP (KE) / CTD (T, S), on zg_vp
+            any(isfinite, x) && (lines!(ax, x, zg_vp; color = :black, linewidth = 2); append!(xs, filter(isfinite, x)))
+            if !(s in (:eke, :ke_tide))                                       # ● at the nominal CTD depths
+                xm = [x[argmin(abs.(zg_vp .- zz))] for zz in obs.z_ts]; ok = isfinite.(xm)
+                any(ok) && scatter!(ax, xm[ok], obs.z_ts[ok]; color = :black, marker = :circle, markersize = 6)
             end
         end
         ylims!(ax, zbot, 0)
@@ -1384,10 +1395,10 @@ function plot_vp(P, j, title, fname; obs = nothing, note = "")
     elems = Any[LineElement(color = vp_color[k], linewidth = 1.5) for k in ks]; labs = [short_of[k] for k in ks]
     if obs !== nothing
         push!(elems, [LineElement(color = :black, linewidth = 2), MarkerElement(color = :black, marker = :circle, markersize = 6)])
-        push!(labs, "French mooring (line: ADCP, ●: CTD)")
+        push!(labs, "French mooring (T, S: CTD, ● nominal depths; KE: ADCP)")
     end
-    Legend(fig[3, :], elems, labs; orientation = :horizontal, labelsize = 8, patchsize = (14, 6), framevisible = false,
-           tellwidth = false)
+    Legend(fig[3, :], elems, labs; orientation = :horizontal, nbanks = obs === nothing ? 1 : 2, labelsize = 8,
+           patchsize = (14, 6), framevisible = false, tellwidth = false)
     Label(fig[0, :], title, fontsize = 9, tellwidth = false)
     Label(fig[4, :], vp_note * note, fontsize = 6.5, halign = :left, justification = :left, tellwidth = false)
     rowgap!(fig.layout, 4); colgap!(fig.layout, 6)
@@ -1403,7 +1414,8 @@ for (j, b) in enumerate(bins)
     # (8a) French mooring: models + obs
     plot_vp(Dict(k => VP[k].moor["french"] for k in vp_keys), j,
             "Vertical profiles at the French mooring ($(ll_txt("french"))), $when\n" *
-            "every model and the French mooring (CTD at $(join(round.(Int, -VPobs.z_ts), ", ")) m; ADCP ≈ 40–360 m)",
+            "every model and the French mooring: CTD at nominal $(join(round.(Int, -VPobs.z_ts), ", ")) m\n" *
+            "(interpolated to fixed z from the measured depths), ADCP ≈ 40–360 m",
             joinpath(dir, "vprof_french_obs_$b.png"); obs = VPobs)
     # (8b) the other moorings: models
     for st in vp_stations
@@ -1415,6 +1427,90 @@ for (j, b) in enumerate(bins)
             joinpath(dir, "vprof_transect_$b.png");
             note = "\ntransect: mean over the $(length(VP[vp_keys[1]].tran.dist)) points (every 1 km) where every model has a value at " *
                    "that depth (rms: √ of the mean square); NaN where fewer than $vp_min_x points")
+end
+
+## second figure set, no rms panels: mean profile (line) with its spread in the window (shading), 1 x 4 panels
+#   T, S: mean ± rms (= ±1 std in time); EKE, tidal-band KE: 16th–84th percentile (vp_pct) of e(t) / the tidal KE envelope
+# (transect: the percentiles averaged along the transect, an approximate spread). -> vprofband_<location>_<bin>.png
+vpb_panels = [(:temp_mean, "T (°C)", :temp_rms), (:salt_mean, "S (psu)", :salt_rms),
+              (:eke, "EKE (m² s⁻²)", (:eke_p16, :eke_p84)), (:ke_tide, "tidal-band KE (m² s⁻²)", (:ke_tide_p16, :ke_tide_p84))]
+vpb_note = "line: window mean; shading: T, S ± rms (±1 std in time); EKE: $(round(Int, 100vp_pct[1]))–$(round(Int, 100vp_pct[2]))th percentile " *
+           "of the eddy KE ½(u′² + v′²) of the $(round(Int, vp_Tlp))-h low-passed flow;\ntidal-band KE: " *
+           "$(round(Int, 100vp_pct[1]))–$(round(Int, 100vp_pct[2]))th percentile of its $(round(Int, vp_Tlp))-h low-passed envelope " *
+           "(spring–neap) of the $(round(Int, vp_Tband[1]))–$(round(Int, vp_Tband[2])) h band-passed flow (GLORYS: none).\n" *
+           "ROMS H / G / HD: ROMS 2700m with HYCOM parent / GLORYS parent / HYCOM detided"
+function plot_vp_band(P, j, title, fname; obs = nothing, note = "")
+    ks = [k for k in vp_keys if P[k] !== nothing]
+    deep = [zg_vp[findfirst(isfinite, P[k].temp_mean[:, j])] for k in ks if any(isfinite, P[k].temp_mean[:, j])]
+    zbot = isempty(deep) ? -1000.0 : max(-1000.0, minimum(deep) - 10)
+    fig = Figure(; figkw(18, 12.5)..., figure_padding = (4, 8, 4, 4))
+    # (lo, mid, hi) of profile Q at bin j for a panel
+    function bounds(Q, s, sp)
+        m = Q[s][:, j]
+        sp isa Symbol ? (m .- Q[sp][:, j], m, m .+ Q[sp][:, j]) : (Q[sp[1]][:, j], m, Q[sp[2]][:, j])
+    end
+    for (c, (s, lab, sp)) in enumerate(vpb_panels)
+        islog = s in (:eke, :ke_tide)
+        pos(x) = islog ? ifelse.(x .> 0, x, NaN) : x
+        ax = Axis(fig[1, c]; xlabel = lab, ylabel = c == 1 ? "z (m)" : "", xlabelsize = 8, ylabelsize = 8,
+                  xticklabelsize = 7, yticklabelsize = 7, xscale = islog ? log10 : identity)
+        xs = Float64[]
+        series = [(vp_color[k], bounds(P[k], s, sp), 1.2) for k in ks]
+        obs === nothing || push!(series, (RGBf(0, 0, 0), bounds(obs, s, sp), 2.0))
+        for (col, (lo, mid, hi), lw) in series                     # all shadings first, then the lines on top
+            lo, hi = pos(lo), pos(hi); ok = isfinite.(lo) .& isfinite.(hi)
+            count(ok) > 1 || continue
+            band!(ax, Point2f.(lo[ok], zg_vp[ok]), Point2f.(hi[ok], zg_vp[ok]); color = (col, 0.15))
+            append!(xs, lo[ok]); append!(xs, hi[ok])
+        end
+        for (col, (lo, mid, hi), lw) in series
+            x = pos(mid); any(isfinite, x) || continue
+            lines!(ax, x, zg_vp; color = col, linewidth = lw); append!(xs, filter(isfinite, x))
+        end
+        if obs !== nothing && !islog                                # ● at the nominal CTD depths
+            x = obs[s][:, j]; xm = [x[argmin(abs.(zg_vp .- zz))] for zz in obs.z_ts]; ok = isfinite.(xm)
+            any(ok) && scatter!(ax, xm[ok], obs.z_ts[ok]; color = :black, marker = :circle, markersize = 6)
+        end
+        ylims!(ax, zbot, 0)
+        if islog
+            hi = isempty(xs) ? 1.0 : maximum(xs); lo = isempty(xs) ? 1e-4 : max(minimum(xs), hi / 1e4)
+            xlims!(ax, lo / 1.5, hi * 1.5)
+        end
+        c > 1 && hideydecorations!(ax; ticks = false, grid = false)
+    end
+    elems = Any[[PolyElement(color = (vp_color[k], 0.15)), LineElement(color = vp_color[k], linewidth = 1.5)] for k in ks]
+    labs = [short_of[k] for k in ks]
+    if obs !== nothing
+        push!(elems, [PolyElement(color = (:black, 0.15)), LineElement(color = :black, linewidth = 2),
+                      MarkerElement(color = :black, marker = :circle, markersize = 6)])
+        push!(labs, "French mooring (T, S: CTD, ● nominal depths; KE: ADCP)")
+    end
+    Legend(fig[2, :], elems, labs; orientation = :horizontal, nbanks = obs === nothing ? 1 : 2, labelsize = 8,
+           patchsize = (14, 8), framevisible = false, tellwidth = false)
+    Label(fig[0, :], title, fontsize = 9, tellwidth = false)
+    Label(fig[3, :], vpb_note * note, fontsize = 6.5, halign = :left, justification = :left, tellwidth = false)
+    rowgap!(fig.layout, 4); colgap!(fig.layout, 6)
+    figsave(fname, fig)
+    println("saved ", fname)
+end
+
+for (j, b) in enumerate(bins)
+    w0, w1 = vp_win[j]
+    when = "$b ($(Date(w0)) – $(Date(w1 - Day(1))))"
+    dir = joinpath(figure_path, b, "vertical_profiles"); mkpath(dir)
+    plot_vp_band(Dict(k => VP[k].moor["french"] for k in vp_keys), j,
+                 "Vertical profiles at the French mooring ($(ll_txt("french"))), $when\n" *
+                 "every model and the French mooring: CTD at nominal $(join(round.(Int, -VPobs.z_ts), ", ")) m " *
+                 "(interpolated to fixed z), ADCP ≈ 40–360 m",
+                 joinpath(dir, "vprofband_french_obs_$b.png"); obs = VPobs)
+    for st in vp_stations
+        plot_vp_band(Dict(k => VP[k].moor[st] for k in vp_keys), j, "Vertical profiles at mooring $st ($(ll_txt(st))), $when",
+                     joinpath(dir, "vprofband_$(st)_$b.png"))
+    end
+    plot_vp_band(VPtr, j, "Vertical profiles averaged along the transect M1 → CPIES7, $when",
+                 joinpath(dir, "vprofband_transect_$b.png");
+                 note = "\ntransect: mean over the points where every model has a value at that depth; shading: the rms / percentiles " *
+                        "averaged along the transect")
 end
 
 ## CSV of every profile (rows with at least one value)
@@ -1436,13 +1532,9 @@ let fname = joinpath(figure_path, "vertical_profiles_all_bins.csv"), f(x) = isfi
     open(fname, "w") do io
         println(io, "bin,source,z," * join(string.(vp_stats), ","))
         for (j, b) in enumerate(bins)
-            for (i, z) in enumerate(VPobs.z_ts)    # CTD
-                println(io, join((b, "CTD", z, f(VPobs.temp_mean[i, j]), f(VPobs.temp_rms[i, j]), f(VPobs.salt_mean[i, j]),
-                                  f(VPobs.salt_rms[i, j]), "", ""), ","))
-            end
-            for (i, z) in enumerate(zg_vp)          # ADCP
-                isfinite(VPobs.eke[i, j]) || isfinite(VPobs.ke_tide[i, j]) || continue
-                println(io, join((b, "ADCP", z, "", "", "", "", f(VPobs.eke[i, j]), f(VPobs.ke_tide[i, j])), ","))
+            for (i, z) in enumerate(zg_vp)          # T, S from the CTD, KE from the ADCP
+                v = [getfield(VPobs, s)[i, j] for s in vp_stats]
+                any(isfinite, v) && println(io, join((b, "CTD_T_S;ADCP_KE", z, f.(v)...), ","))
             end
         end
     end
