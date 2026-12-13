@@ -46,6 +46,7 @@ const SOURCES = Dict(
     "ROMS_HYCOMdetide"  => (kind = :roms, data = P.base * "design_1124_hycom_detide_2700/after_joint/", label = "ROMS 2700 m (HYCOM detide)"),
     "HYCOM"    => (kind = :hycom, data = P.pdata * "HYCOM_DATA_NC_2700m_1104/", prefix = "hycom_", label = "HYCOM"),
     "NCOM2700" => (kind = :ncom,  data = P.pdata * "NCOM_DATA_NC_2700/", prefix = "", label = "NCOM"),
+    "NCOM018"  => (kind = :ncom,  data = P.pdata * "NCOM018_DATA_NC_2700/", prefix = "", label = "NCOM (NAVGEM 0.18°)"),
     "GLORYS"   => (kind = :cmems, data = P.base * "CMEMS_DATA/", label = "GLORYS (CMEMS GLO12)"),
 )
 function source(name)

@@ -20,18 +20,20 @@
 # 4. summary of r and Ê over all variables
 
 using NCDatasets, Dates, Statistics, NearestNeighbors
+using DSP, GibbsSeaWater, Serialization      # section 8 (vertical profiles): filters, HYCOM in-situ T -> θ, cache
 include("/home/hsinyi/Documents/Julia/function/plotting_fun.jl")   # CairoMakie, topdown_axis, plot_curvilinear!
 include("/home/hsinyi/Documents/Julia/function/fig_setup.jl")      # figkw, figsave
 
 datadir     = "/home/hsinyi/roms_data/halfmonth"
 grid_file   = "/home/hsinyi/roms_data/new_design_fix/roms_grd_2700m_1104.nc"   # the common grid
-figure_path = "/home/hsinyi/figure/20261129_model_comp_quant"   # 20261120: before the detided run was added
+figure_path = "/home/hsinyi/figure/20261212_model_comp_quant"   # 20261120: before the detided run; 20261129: before NCOM018
 
 # key (folder / file prefix) => legend label
 models = [   # this order sets the subplot order in every figure
     "CMEMS"                  => "GLORYS 1/12°",
     "HYCOM"                  => "HYCOM GOFS 3.5 1/25°",
     "NCOM"                   => "NCOM 2700m",
+    # "NCOM018"                => "NCOM 2700m (NAVGEM 0.18°)",   # not yet: no halfmonth/ meanflow or mooring_extract files (also uncomment it in vp_src, section 8)
     "design_1116_cmems_2700" => "ROMS 2700m (GLORYS parent)",
     "design_1113_hycom_2700" => "ROMS 2700m (HYCOM parent)",
     "design_1124_hycom_detide_2700" => "ROMS 2700m (HYCOM detide)",
@@ -39,7 +41,7 @@ models = [   # this order sets the subplot order in every figure
 ]
 short_of = Dict("design_1113_hycom_2700" => "ROMS H", "design_1116_cmems_2700" => "ROMS G",
                 "design_1124_hycom_detide_2700" => "ROMS HD",
-                "HYCOM" => "HYCOM", "NCOM" => "NCOM", "CMEMS" => "GLORYS")
+                "HYCOM" => "HYCOM", "NCOM" => "NCOM", "NCOM018" => "NCOM018", "CMEMS" => "GLORYS")
 refs = ["CMEMS", "HYCOM"]            # reference models for the similarity: GLORYS (CMEMS) and HYCOM
 
 # bins to compare (the dash is an en dash, as in the files); half-months first, then the months
@@ -237,7 +239,7 @@ function plot_maps(v; quiver = false)
         end
         mark_moorings!(ax)
         c == 3 && Colorbar(fig[r, 4], h; label = n == length(panels) ? "std ($(info.unit))" : "$v ($(info.unit))", width = 8)
-        r == 1 && hidexdecorations!(ax; ticks = false, grid = false)
+        n + 3 <= length(panels) && hidexdecorations!(ax; ticks = false, grid = false)   # a panel below it
         c > 1 && hideydecorations!(ax; ticks = false, grid = false)
     end
     Label(fig[0, :], "Mean $(info.name) $bin_sel on the ROMS 2700m grid (grey: land / no data)\n" *
@@ -358,7 +360,7 @@ end
 ## ===== 4. summary over the variables: r and Ê of every comparison =====
 # rows = comparison (model vs reference), columns = variable
 plot_summary() = plot_summary_table(sim, vars,
-    "Similarity to HYCOM (top 4 rows) and to GLORYS (bottom 4 rows)\n" *
+    "Similarity to HYCOM (top $(length(cmp_keys) - 1) rows) and to GLORYS (bottom $(length(cmp_keys) - 1) rows)\n" *
     "mean surface fields $bin_sel on the ROMS 2700m grid, area weighted\n" *
     "ROMS H / G: ROMS 2700m with HYCOM / GLORYS parent; black: outside the colour range",
     joinpath(outdir, "similarity_summary_$(bin_sel).png"))
@@ -806,7 +808,7 @@ function plot_transect(v)
         end
         (c == 2 || n == length(panels)) && Colorbar(fig[r, 3], h; label = n == length(panels) ? "std ($(info.unit))" : "$v ($(info.unit))",
                                                     width = 7, labelsize = 8, ticklabelsize = 7)
-        r < 3 && hidexdecorations!(ax; ticks = false, grid = false)
+        n + 2 <= length(panels) && hidexdecorations!(ax; ticks = false, grid = false)   # a panel below it
         c > 1 && hideydecorations!(ax; ticks = false, grid = false)
     end
     Label(fig[0, :], "Mean $(info.name) $bin_sel on the transect M1 → CPIES7 (azimuth $(round(Int, 90 - t0.angle))° from N)\n" *
@@ -878,9 +880,9 @@ function plot_moor_transect_stats()
                 "Similarity of the mean $(mt_info[v].name) on the transect ($bin_sel, $lay) to HYCOM and to GLORYS\n$(where_tran(zmin))",
                 "std over the section", joinpath(mout, "transect_similarity_$(v)_$(lay)_$(bin_sel).png"))
         end
-        plot_summary_table(msim[lay], mcmp_vars, "Similarity to HYCOM (top 4 rows) and to GLORYS (bottom 4 rows), moorings $bin_sel, $lay\n" *
+        plot_summary_table(msim[lay], mcmp_vars, "Similarity to HYCOM (top $(length(cmp_keys) - 1) rows) and to GLORYS (bottom $(length(cmp_keys) - 1) rows), moorings $bin_sel, $lay\n" *
             "$(where_moor(zmin))\nblack: outside the colour range", joinpath(mout, "mooring_similarity_summary_$(lay)_$(bin_sel).png"))
-        plot_summary_table(tsim[lay], tcmp_vars, "Similarity to HYCOM (top 4 rows) and to GLORYS (bottom 4 rows), transect $bin_sel, $lay\n" *
+        plot_summary_table(tsim[lay], tcmp_vars, "Similarity to HYCOM (top $(length(cmp_keys) - 1) rows) and to GLORYS (bottom $(length(cmp_keys) - 1) rows), transect $bin_sel, $lay\n" *
             "$(where_tran(zmin))\nblack: outside the colour range", joinpath(mout, "transect_similarity_summary_$(lay)_$(bin_sel).png"))
         plot_vc_table(TVC[lay], "Complex (vector) correlation of the mean velocity on the transect ($bin_sel, $lay) with HYCOM and with GLORYS\n$(where_tran(zmin))",
                       joinpath(mout, "transect_vector_correlation_$(lay)_$(bin_sel).png"))
@@ -1049,4 +1051,400 @@ for lay in ts_layers
                     k -> Dict("absρ" => "|ρ|", "θ" => "θ (°, ccw)", "absg" => "|g|")[k],
                     "Complex correlation of the mean velocity (Kundu 1976) with HYCOM and with GLORYS\n" *
                     "on the transect M1 → CPIES7, $zt", "transect_timeseries_vector_correlation_$(lay).png")
+end
+
+
+###======== 8. vertical profiles: mean T, S, their RMS, EKE and tidal-band KE =============
+# From the TIME SERIES at the moorings and on the transect (not the window-mean files of section 7), per bin window
+# [t0, t1) of `bins` (half-months, months), at every depth z of zg_vp (-1000:5:0 m):
+#   T̄, S̄          window mean of temp (potential temperature) / salt
+#   T_rms, S_rms   RMS of the deviation from the window mean, √⟨(T − T̄)²⟩ (every frequency, tides included)
+#   EKE            ½⟨(u_lp − ū_lp)² + (v_lp − v̄_lp)²⟩, u_lp, v_lp: vp_Tlp-h low-pass (sub-tidal eddies), about the window mean
+#   KE_tide        ½⟨u_bp² + v_bp²⟩, u_bp, v_bp: vp_Tband band-pass (semidiurnal tide / internal tide)
+# Butterworth order vp_order, filtfilt over the whole record (then cut to the window), so the window ends are not
+# affected, except at the end of the records (the ROMS runs end 2022-11-30 00:00: the last day of 11-16–30 / 2022-11).
+# Every source is first put on a regular clock (records block-averaged to 1 h: ROMS moorings 6 min, French CTD 6 min,
+# ADCP 30 min; HYCOM 3 h and GLORYS 6 h stay at their own step); a gap is NaN, filled linearly only for the filtering
+# and NaN again after it. A window value needs >= vp_mincover of the window's records, else NaN.
+# GLORYS (6-hourly, Nyquist 12 h, no tides) has no tidal-band KE; HYCOM GOFS 3.5 (3-hourly, with tides) has.
+# HYCOM temperature is in situ -> potential temperature (GSW), as in mooring/mooring_comp_meanflow.jl.
+# Locations (one figure per location and bin):
+#   (8a) French mooring: every model + the French mooring obs (CTD at 170, 220, 270, 315 m: T, S; ADCP ~40-360 m: u, v)
+#   (8b) the other moorings (vp_stations): every model
+#   (8c) the M1 -> CPIES7 transect: statistics at each of the 330 points, then averaged along the transect over the
+#        points where every model has a value at that depth (the RMS as √ of the mean square)
+# Output: figure_path/<bin>/vertical_profiles/vprof_<location>_<bin>.png; figure_path/vertical_profiles_all_bins.csv and
+# french_obs_vertical_profiles_all_bins.csv. The per-source statistics are cached in figure_path/vertical_profiles_cache/
+# (the transect files are 1-6 GB each); vp_recompute = true (or delete the cache) to redo them.
+roms_data_dir = "/home/hsinyi/roms_data"
+french_dir    = "/home/hsinyi/data_notm/French_mooring"      # adcp_newalgo_raw_corr_angle.nc, ctd_corrected_raw.nc
+# model key => time series at the moorings (<st> = station) and on the transect; insitu = temp is in-situ temperature
+vp_src = Dict(
+    "CMEMS" => (moor = "$moor_dir/CMEMS/CMEMS_<st>.nc", tran = "$moor_dir/CMEMS/CMEMS_M1_CPIES7.nc", insitu = false),      # 6-hourly
+    "HYCOM" => (moor = "$roms_data_dir/HYCOM_mooring_NC/HYCOM_<st>.nc",                                                      # 3-hourly, 40 z levels
+                tran = "$roms_data_dir/HYCOM_mooring_NC/HYCOM_M1_CPIES7.nc", insitu = true),
+    "NCOM"  => (moor = "$roms_data_dir/NCOM_mooring_2700/NCOM_<st>.nc",                                                      # hourly
+                tran = "$roms_data_dir/NCOM_mooring_2700/NCOM_M1_CPIES7.nc", insitu = false),
+    # not yet extracted: uncomment (and NCOM018 in `models`) when the mooring / transect series exist
+    # "NCOM018" => (moor = "$roms_data_dir/NCOM018_mooring_2700/NCOM018_<st>.nc",
+    #               tran = "$roms_data_dir/NCOM018_mooring_2700/NCOM018_M1_CPIES7.nc", insitu = false),
+    (k => (moor = "$moor_dir/$k/$(k)_<st>.nc", tran = "$moor_dir/$k/$(k)_M1_CPIES7.nc", insitu = false)              # 6 min / hourly
+     for k in ("design_1116_cmems_2700", "design_1113_hycom_2700", "design_1124_hycom_detide_2700"))...,
+)
+vp_keys      = [k for (k, _) in models if haskey(vp_src, k)]            # in the order of `models`
+vp_color     = Dict(k => Makie.wong_colors()[n] for (n, k) in enumerate(first.(models)))   # = model_color (section 6)
+vp_stations  = filter(!=("french"), moor_stations)                     # (8b); the French mooring is (8a)
+zg_vp        = collect(-1000.0:5.0:0.0)
+vp_Tlp       = 28.0               # low-pass cutoff (h) for EKE
+vp_Tband     = (9.0, 15.0)        # band-pass (h) for the tidal-band KE
+vp_order     = 4
+vp_mincover  = 0.7                # fraction of the window's records needed
+vp_min_x     = 5                  # transect mean: at least this many points at a depth, else NaN
+vp_xchunk    = 55                 # transect points read at a time
+vp_recompute = false
+vp_stats     = (:temp_mean, :temp_rms, :salt_mean, :salt_rms, :eke, :ke_tide)
+french_salt_range = (34.5, 37.5)  # French CTD salinity outside this (psu): bad sample (as in mooring_comp_meanflow.jl)
+
+# bin name -> window [t0, t1): "09-01–15" -> 2022-09-01 .. 09-16, "10-16–31" -> 10-16 .. 11-01, "2022-09" -> 09-01 .. 10-01
+function bin_window(b)
+    occursin('–', b) || (t0 = DateTime(b * "-01"); return (t0, t0 + Month(1)))
+    mm, dd = split(b, '-'; limit = 2)
+    d0, d1 = parse.(Int, split(dd, '–'))
+    return (DateTime(2022, parse(Int, mm), d0), DateTime(2022, parse(Int, mm), d1) + Day(1))
+end
+vp_win = [bin_window(b) for b in bins]
+vp_t0, vp_t1 = minimum(first.(vp_win)) - Day(10), maximum(last.(vp_win)) + Day(1)   # records read (filter spin-up)
+trange(t) = (i = findall(x -> vp_t0 <= x < vp_t1, t); first(i):last(i))
+
+# column-wise linear interpolation in z onto zg_vp (no extrapolation). z: levels (vector) or one column per column of A
+# (moving levels, the ADCP bins); A (nz, ...) -> (length(zg_vp), ...)
+function to_zg(z, A)
+    z isa AbstractVector && z == zg_vp && return A
+    A2 = reshape(A, size(A, 1), :)
+    Z2 = z isa AbstractVector ? nothing : reshape(z, size(z, 1), :)
+    out = fill(NaN, length(zg_vp), size(A2, 2))
+    for c in axes(A2, 2)
+        zc = Z2 === nothing ? z : view(Z2, :, c)
+        good = [k for k in eachindex(zc) if isfinite(zc[k]) && isfinite(A2[k, c])]
+        length(good) < 2 && continue
+        zt, ft = zc[good], A2[good, c]
+        issorted(zt) || (p = sortperm(zt); zt = zt[p]; ft = ft[p])
+        for (k, d) in enumerate(zg_vp)
+            (d < zt[1] || d > zt[end]) && continue
+            i = clamp(searchsortedlast(zt, d), 1, length(zt) - 1)
+            w = (d - zt[i]) / (zt[i+1] - zt[i])
+            out[k, c] = (1 - w) * ft[i] + w * ft[i+1]
+        end
+    end
+    return reshape(out, length(zg_vp), size(A)[2:end]...)
+end
+
+# in-situ temperature -> potential temperature (ref. 0 dbar); T, S (nz, ...), z (nz); lon, lat broadcast over dims 2..
+function insitu_to_pt(T, S, z, lon, lat)
+    p  = gsw_p_from_z.(z, mean(lat))
+    SA = gsw_sa_from_sp.(S, p, lon, lat)
+    return gsw_pt0_from_t.(SA, T, p)
+end
+
+# records (t, X (nrow, nt)) onto a regular clock of `step` from floor(t[1]): mean of the finite records in each
+# [t_k, t_k + step); NaN where there is none
+vp_step(t) = max(Hour(1), Hour(round(Int, median(Dates.value.(diff(t))) / 3.6e6)))
+function regularize(t, X, step)
+    ms = Dates.value(Millisecond(step))
+    t0 = floor(t[1], step)
+    k  = [Dates.value(ti - t0) ÷ ms + 1 for ti in t]
+    nt = maximum(k)
+    S = zeros(size(X, 1), nt); N = zeros(Int, size(X, 1), nt)
+    for (n, kn) in enumerate(k), r in axes(X, 1)
+        x = X[r, n]
+        isfinite(x) || continue
+        S[r, kn] += x; N[r, kn] += 1
+    end
+    return collect(t0 .+ step .* (0:nt-1)), ifelse.(N .> 0, S ./ max.(N, 1), NaN)
+end
+
+# filter every row of F (nrow, nt) with the SOS filter flt: gaps inside the valid span filled linearly for the
+# filtering, NaN again afterwards
+function filt_rows(F, flt)
+    out = fill(NaN, size(F))
+    for r in axes(F, 1)
+        good = findall(isfinite, view(F, r, :))
+        length(good) < 100 && continue
+        a = good[1]
+        y = F[r, a:good[end]]
+        for (p, q) in zip(good[1:end-1], good[2:end]), i in p+1:q-1
+            y[i-a+1] = F[r, p] + (F[r, q] - F[r, p]) * (i - p) / (q - p)
+        end
+        yf = filtfilt(flt, y)
+        for g in good; out[r, g] = yf[g-a+1]; end
+    end
+    return out
+end
+
+# records of each window on the clock tg (step) and the number expected
+win_index(tg, step) = [(findall(t -> w0 <= t < w1, tg), Dates.value(w1 - w0) / Dates.value(Millisecond(step))) for (w0, w1) in vp_win]
+
+# T, S (nrow, nt) on times t -> (; temp_mean, temp_rms, salt_mean, salt_rms), each (nrow, nbin)
+function vp_ts_stats(t, T, S)
+    step = vp_step(t)
+    tg, Tg = regularize(t, T, step); _, Sg = regularize(t, S, step)
+    W = win_index(tg, step)
+    function ms(X)
+        M = fill(NaN, size(X, 1), length(W)); R = copy(M)
+        for (j, (idx, nexp)) in enumerate(W), r in axes(X, 1)
+            x = filter(isfinite, X[r, idx])
+            length(x) >= vp_mincover * nexp || continue
+            M[r, j] = mean(x); R[r, j] = sqrt(mean((x .- M[r, j]) .^ 2))
+        end
+        return M, R
+    end
+    (tm, tr), (sm, sr) = ms(Tg), ms(Sg)
+    return (; temp_mean = tm, temp_rms = tr, salt_mean = sm, salt_rms = sr)
+end
+
+# u, v (nrow, nt) on times t -> (; eke, ke_tide), each (nrow, nbin); ke_tide NaN if the step cannot resolve the band
+function vp_uv_stats(t, U, V)
+    step = vp_step(t)
+    tg, Ug = regularize(t, U, step); _, Vg = regularize(t, V, step)
+    dt = Dates.value(Millisecond(step)) / 3.6e6                    # hours
+    lp = SecondOrderSections(digitalfilter(Lowpass(1 / vp_Tlp), Butterworth(vp_order); fs = 1 / dt))
+    Ul, Vl = filt_rows(Ug, lp), filt_rows(Vg, lp)
+    tide = 2dt < vp_Tband[1]
+    if tide
+        bp = SecondOrderSections(digitalfilter(Bandpass(1 / vp_Tband[2], 1 / vp_Tband[1]), Butterworth(vp_order); fs = 1 / dt))
+        Ub, Vb = filt_rows(Ug, bp), filt_rows(Vg, bp)
+    end
+    W = win_index(tg, step)
+    E = fill(NaN, size(U, 1), length(W)); K = copy(E)
+    for (j, (idx, nexp)) in enumerate(W), r in axes(U, 1)
+        u, v = Ul[r, idx], Vl[r, idx]; ok = isfinite.(u) .& isfinite.(v)
+        if count(ok) >= vp_mincover * nexp
+            u, v = u[ok], v[ok]
+            E[r, j] = 0.5 * (mean((u .- mean(u)) .^ 2) + mean((v .- mean(v)) .^ 2))
+        end
+        tide || continue
+        u, v = Ub[r, idx], Vb[r, idx]; ok = isfinite.(u) .& isfinite.(v)
+        count(ok) >= vp_mincover * nexp && (K[r, j] = 0.5 * mean(u[ok] .^ 2 .+ v[ok] .^ 2))
+    end
+    return (; eke = E, ke_tide = K)
+end
+
+# model `key` at station `st` -> NamedTuple of vp_stats, each (length(zg_vp), nbin); nothing if there is no file
+function vp_moor_stats(key, st)
+    f = replace(vp_src[key].moor, "<st>" => st)
+    isfile(f) || (println("  $key: no file $f"); return nothing)
+    t, T, S, U, V = NCDataset(f) do ds
+        tt = nomissing(ds["time"][:]); it = trange(tt)
+        z = Float64.(ds["z"][:])
+        g(v) = Float64.(nomissing(ds[v][:, it], NaN))                 # (z, time)
+        T, S = g("temp"), g("salt")
+        vp_src[key].insitu && (T = insitu_to_pt(T, S, z, moor_loc[st]...))
+        tt[it], to_zg(z, T), to_zg(z, S), to_zg(z, g("u")), to_zg(z, g("v"))
+    end
+    return merge(vp_ts_stats(t, T, S), vp_uv_stats(t, U, V))
+end
+
+# model `key` on the transect -> (; dist, stats = Dict(stat => (length(zg_vp), nx, nbin))), read vp_xchunk points at a time
+function vp_transect_stats(key)
+    NCDataset(vp_src[key].tran) do ds
+        tt = nomissing(ds["time"][:]); it = trange(tt); t = tt[it]
+        z = Float64.(ds["z"][:]); nx = ds.dim["x"]
+        lon, lat = Float64.(ds["lon"][:]), Float64.(ds["lat"][:])
+        out = Dict(s => fill(NaN, length(zg_vp), nx, length(bins)) for s in vp_stats)
+        for xr in Iterators.partition(1:nx, vp_xchunk)
+            g(v) = Float64.(nomissing(ds[v][:, xr, it], NaN))         # (z, x, time)
+            T, S = g("temp"), g("salt")
+            vp_src[key].insitu && (T = insitu_to_pt(T, S, z, reshape(lon[xr], 1, :), reshape(lat[xr], 1, :)))
+            r2(A) = reshape(to_zg(z, A), length(zg_vp) * length(xr), :)  # rows = (z, x)
+            P = merge(vp_ts_stats(t, r2(T), r2(S)), vp_uv_stats(t, r2(g("u")), r2(g("v"))))
+            for s in vp_stats; out[s][:, xr, :] = reshape(getfield(P, s), length(zg_vp), length(xr), :); end
+            print(".")
+        end
+        println()
+        (; dist = Float64.(ds["dist"][:]), stats = out)
+    end
+end
+
+# French mooring obs -> (; z_ts (CTD depths), temp_mean, ..., salt_rms (4, nbin), eke, ke_tide (length(zg_vp), nbin))
+function vp_french_obs_stats()
+    tc, z_ts, PT, SP = NCDataset(joinpath(french_dir, "ctd_corrected_raw.nc")) do ds
+        tt = nomissing(ds["time"][:]); it = trange(tt)
+        rd(v) = Float64.(nomissing(ds[v][:, it], NaN))                # (instrument, time), shallowest first
+        CT, SA, SP = rd("conservative temperature"), rd("absolute salinity"), rd("salinity")
+        bad = .!(french_salt_range[1] .<= SP .<= french_salt_range[2]) .& isfinite.(SP)
+        SP[bad] .= NaN; CT[bad] .= NaN; SA[bad] .= NaN
+        println("French CTD: removed $(count(bad)) samples with salinity outside $french_salt_range psu")
+        tt[it], -Float64.(nomissing(ds["nom_depth"][:], NaN)), gsw_pt_from_ct.(SA, CT), SP
+    end
+    ta, U, V = NCDataset(joinpath(french_dir, "adcp_newalgo_raw_corr_angle.nc")) do ds
+        tt = nomissing(ds["time"][:]); it = trange(tt)
+        rd(v) = Float64.(nomissing(ds[v][:, it], NaN))                # (bin, time); bin depth moves with the mooring
+        z = -rd("z")
+        tt[it], to_zg(z, rd("u")), to_zg(z, rd("v"))
+    end
+    return merge((; z_ts), vp_ts_stats(tc, PT, SP), vp_uv_stats(ta, U, V))
+end
+
+# compute (or load from the cache) the statistics of a source; the cache is redone if `bins` changed
+vp_cache_dir = joinpath(figure_path, "vertical_profiles_cache")
+function vp_cached(f, name)
+    fn = joinpath(vp_cache_dir, "$name.jls")
+    if !vp_recompute && isfile(fn)
+        c = deserialize(fn)
+        c.bins == bins && (println("$name: from the cache $fn"); return c.data)
+    end
+    t = time(); data = f()
+    mkpath(vp_cache_dir); serialize(fn, (; bins, data))
+    println("$name: computed in $(round(time() - t, digits = 1)) s, cached in $fn")
+    return data
+end
+
+VP = Dict{String,Any}()        # VP[key].moor[station], VP[key].tran
+for key in vp_keys
+    VP[key] = vp_cached(key) do
+        println("$key: moorings")
+        moorP = Dict(st => vp_moor_stats(key, st) for st in moor_stations)
+        println("$key: transect ", vp_src[key].tran)
+        (; moor = moorP, tran = vp_transect_stats(key))
+    end
+end
+VPobs = vp_cached(vp_french_obs_stats, "french_obs")
+
+let d0 = VP[vp_keys[1]].tran.dist
+    for k in vp_keys
+        isapprox(VP[k].tran.dist, d0) || error("$k: transect points differ from $(vp_keys[1])")
+    end
+end
+
+## (8c) transect mean of each statistic over the points where every model with that statistic has a value
+function vp_transect_mean()
+    nz, nb = length(zg_vp), length(bins)
+    out = Dict(k => Dict{Symbol,Matrix{Float64}}() for k in vp_keys); npts = Dict{Symbol,Matrix{Int}}()
+    for s in vp_stats
+        A = Dict(k => VP[k].tran.stats[s] for k in vp_keys)                  # (z, x, bin)
+        have = [k for k in vp_keys if any(isfinite, A[k])]                    # GLORYS has no ke_tide
+        ok = reduce(.&, [isfinite.(A[k]) for k in have])
+        n = dropdims(sum(ok; dims = 2); dims = 2)
+        npts[s] = n
+        for k in vp_keys
+            if !(k in have); out[k][s] = fill(NaN, nz, nb); continue; end
+            Z = ifelse.(ok, A[k], 0.0)
+            m = s in (:temp_rms, :salt_rms) ? sqrt.(dropdims(sum(Z .^ 2; dims = 2); dims = 2) ./ n) :
+                                              dropdims(sum(Z; dims = 2); dims = 2) ./ n
+            m[n .< vp_min_x] .= NaN
+            out[k][s] = m
+        end
+    end
+    return Dict(k => NamedTuple{vp_stats}(Tuple(out[k][s] for s in vp_stats)) for k in vp_keys), npts
+end
+VPtr, VPtr_n = vp_transect_mean()
+
+## figures: one per location and bin, 2 x 3 panels (mean T, mean S, EKE / T rms, S rms, tidal-band KE); KE on log x
+vp_panels = [(:temp_mean, "mean T (°C)"), (:salt_mean, "mean S (psu)"), (:eke, "EKE (m² s⁻²)"),
+             (:temp_rms, "T rms (°C)"), (:salt_rms, "S rms (psu)"), (:ke_tide, "tidal-band KE (m² s⁻²)")]
+vp_note = "T̄, S̄: window mean; rms: √⟨(T − T̄)²⟩ about the window mean (all frequencies); " *
+          "EKE = ½⟨u′² + v′²⟩ of the $(round(Int, vp_Tlp))-h low-passed flow about its window mean;\n" *
+          "tidal-band KE = ½⟨u² + v²⟩ of the $(round(Int, vp_Tband[1]))–$(round(Int, vp_Tband[2])) h band-passed flow " *
+          "(GLORYS: none, 6-hourly and no tides). ROMS H / G / HD: ROMS 2700m with HYCOM / GLORYS parent / HYCOM detided"
+function plot_vp(P, j, title, fname; obs = nothing, note = "")
+    ks = [k for k in vp_keys if P[k] !== nothing]
+    # depth range: down to the deepest value of any profile
+    deep = [zg_vp[findfirst(isfinite, P[k].temp_mean[:, j])] for k in ks if any(isfinite, P[k].temp_mean[:, j])]
+    zbot = isempty(deep) ? -1000.0 : max(-1000.0, minimum(deep) - 10)
+    fig = Figure(; figkw(18, 17)..., figure_padding = (4, 8, 4, 4))
+    for (n, (s, lab)) in enumerate(vp_panels)
+        r, c = fldmod1(n, 3)
+        islog = s in (:eke, :ke_tide)
+        pos(x) = islog ? ifelse.(x .> 0, x, NaN) : x
+        ax = Axis(fig[r, c]; xlabel = lab, ylabel = c == 1 ? "z (m)" : "", xlabelsize = 8, ylabelsize = 8,
+                  xticklabelsize = 7, yticklabelsize = 7, xscale = islog ? log10 : identity)
+        xs = Float64[]
+        for k in ks
+            x = pos(P[k][s][:, j]); any(isfinite, x) || continue
+            lines!(ax, x, zg_vp; color = vp_color[k], linewidth = 1.2)
+            append!(xs, filter(isfinite, x))
+        end
+        if obs !== nothing
+            if s in (:eke, :ke_tide)                                          # ADCP, on zg_vp
+                x = pos(obs[s][:, j])
+                any(isfinite, x) && (lines!(ax, x, zg_vp; color = :black, linewidth = 2); append!(xs, filter(isfinite, x)))
+            else                                                              # CTD, 4 depths
+                x = obs[s][:, j]; ok = isfinite.(x)
+                any(ok) && (scatterlines!(ax, x[ok], obs.z_ts[ok]; color = :black, marker = :circle, markersize = 6,
+                                          linewidth = 1.5); append!(xs, x[ok]))
+            end
+        end
+        ylims!(ax, zbot, 0)
+        if islog
+            hi = isempty(xs) ? 1.0 : maximum(xs); lo = isempty(xs) ? 1e-4 : max(minimum(xs), hi / 1e4)
+            xlims!(ax, lo / 1.5, hi * 1.5)
+        end
+        c > 1 && hideydecorations!(ax; ticks = false, grid = false)
+    end
+    elems = Any[LineElement(color = vp_color[k], linewidth = 1.5) for k in ks]; labs = [short_of[k] for k in ks]
+    if obs !== nothing
+        push!(elems, [LineElement(color = :black, linewidth = 2), MarkerElement(color = :black, marker = :circle, markersize = 6)])
+        push!(labs, "French mooring (line: ADCP, ●: CTD)")
+    end
+    Legend(fig[3, :], elems, labs; orientation = :horizontal, labelsize = 8, patchsize = (14, 6), framevisible = false,
+           tellwidth = false)
+    Label(fig[0, :], title, fontsize = 9, tellwidth = false)
+    Label(fig[4, :], vp_note * note, fontsize = 6.5, halign = :left, justification = :left, tellwidth = false)
+    rowgap!(fig.layout, 4); colgap!(fig.layout, 6)
+    figsave(fname, fig)
+    println("saved ", fname)
+end
+
+ll_txt(st) = (p = moor_loc[st]; "$(round(p[2], digits = 2))°N, $(round(-p[1], digits = 2))°W")
+for (j, b) in enumerate(bins)
+    w0, w1 = vp_win[j]
+    when = "$b ($(Date(w0)) – $(Date(w1 - Day(1))))"
+    dir = joinpath(figure_path, b, "vertical_profiles"); mkpath(dir)
+    # (8a) French mooring: models + obs
+    plot_vp(Dict(k => VP[k].moor["french"] for k in vp_keys), j,
+            "Vertical profiles at the French mooring ($(ll_txt("french"))), $when\n" *
+            "every model and the French mooring (CTD at $(join(round.(Int, -VPobs.z_ts), ", ")) m; ADCP ≈ 40–360 m)",
+            joinpath(dir, "vprof_french_obs_$b.png"); obs = VPobs)
+    # (8b) the other moorings: models
+    for st in vp_stations
+        plot_vp(Dict(k => VP[k].moor[st] for k in vp_keys), j, "Vertical profiles at mooring $st ($(ll_txt(st))), $when",
+                joinpath(dir, "vprof_$(st)_$b.png"))
+    end
+    # (8c) transect mean
+    plot_vp(VPtr, j, "Vertical profiles averaged along the transect M1 → CPIES7, $when",
+            joinpath(dir, "vprof_transect_$b.png");
+            note = "\ntransect: mean over the $(length(VP[vp_keys[1]].tran.dist)) points (every 1 km) where every model has a value at " *
+                   "that depth (rms: √ of the mean square); NaN where fewer than $vp_min_x points")
+end
+
+## CSV of every profile (rows with at least one value)
+let fname = joinpath(figure_path, "vertical_profiles_all_bins.csv"), f(x) = isfinite(x) ? string(round(x, sigdigits = 5)) : ""
+    open(fname, "w") do io
+        println(io, "location,bin,model,z,n_transect_points_T," * join(string.(vp_stats), ","))
+        for (loc, P) in vcat([(st, Dict(k => VP[k].moor[st] for k in vp_keys)) for st in moor_stations], [("transect", VPtr)]),
+            (j, b) in enumerate(bins), k in vp_keys
+            P[k] === nothing && continue
+            for (i, z) in enumerate(zg_vp)
+                v = [getfield(P[k], s)[i, j] for s in vp_stats]
+                any(isfinite, v) || continue
+                println(io, join((loc, b, k, z, loc == "transect" ? VPtr_n[:temp_mean][i, j] : "", f.(v)...), ","))
+            end
+        end
+    end
+    println("saved ", fname)
+    fname = joinpath(figure_path, "french_obs_vertical_profiles_all_bins.csv")
+    open(fname, "w") do io
+        println(io, "bin,source,z," * join(string.(vp_stats), ","))
+        for (j, b) in enumerate(bins)
+            for (i, z) in enumerate(VPobs.z_ts)    # CTD
+                println(io, join((b, "CTD", z, f(VPobs.temp_mean[i, j]), f(VPobs.temp_rms[i, j]), f(VPobs.salt_mean[i, j]),
+                                  f(VPobs.salt_rms[i, j]), "", ""), ","))
+            end
+            for (i, z) in enumerate(zg_vp)          # ADCP
+                isfinite(VPobs.eke[i, j]) || isfinite(VPobs.ke_tide[i, j]) || continue
+                println(io, join((b, "ADCP", z, "", "", "", "", f(VPobs.eke[i, j]), f(VPobs.ke_tide[i, j])), ","))
+            end
+        end
+    end
+    println("saved ", fname)
 end

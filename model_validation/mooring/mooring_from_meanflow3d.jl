@@ -38,7 +38,8 @@ const HALFMONTH = "/home/hsinyi/roms_data/halfmonth"
 const LOCS      = "/home/hsinyi/roms_data/grid/roms_grd_900m_mor_edata.nc"   # same as extract_mooring_all.jl on aurelia
 const OUT_DIR   = get(ENV, "MX_OUTDIR", "/home/hsinyi/roms_data/mooring_extract")
 const ZOUT      = let r = parse.(Float64, split(get(ENV, "MX_ZOUT", "-1000:5:0"), ":")); collect(r[1]:r[2]:r[3]) end
-const SOURCES   = Dict("HYCOM" => (folder = "HYCOM", kind = :hycom), "NCOM2700" => (folder = "NCOM", kind = :ncom))
+const SOURCES   = Dict("HYCOM" => (folder = "HYCOM", kind = :hycom), "NCOM2700" => (folder = "NCOM", kind = :ncom),
+                       "NCOM018" => (folder = "NCOM018", kind = :ncom))   # NCOM rerun, NAVGEM 0.18° forcing
 const SRC_RUN   = split(get(ENV, "MX_SRC", "HYCOM,NCOM2700"), ",")
 const DX_KM     = 1.0                                   # transect spacing (as extract_mooring_all.jl)
 const PIECE_KM  = 20.0

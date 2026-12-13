@@ -17,11 +17,14 @@ include("/home/hsinyi/Documents/Julia/function/input_nc/load_input_nc.jl")
 using .InputNC
 
 ##
+# NCOM_IN / NCOM_OUT override the input / output folders, e.g. for the NAVGEM 0.18° run (amazon-nestABC018g):
+#     NCOM_IN=/home/mbui/ModelOutput/NCOM/NCOMdata018/ NCOM_OUT=/home/hsinyi/roms_data/NCOM018_DATA_NC_2700/ \
+#         nohup julia --project=. input_file_make/ncom2nc_make.jl > ncom018_ncom2nc.log 2>&1 &
 nest = 1                                                # 1 -> 2700 m ("1o"), 2 -> 900 m ("2o")
-out_path = "/home/hsinyi/roms_data/NCOM_DATA_NC_2700/"  # NCOM_DATA_NC/ for nest 2
+out_path = get(ENV, "NCOM_OUT", "/home/hsinyi/roms_data/NCOM_DATA_NC_2700/")  # NCOM_DATA_NC/ for nest 2
 mkpath(out_path)
 
-parent_data_path = "/home/mbui/ModelOutput/NCOM/data/"
+parent_data_path = get(ENV, "NCOM_IN", "/home/mbui/ModelOutput/NCOM/data/")
 grid_process_path = "/home/mbui/ModelOutput/NCOM/grid/"   # ohgrd_1.nc (no ohgrd_1.B/.A or ovgrd_1.*)
 
 dating = Date(2022, 8, 22):Day(1):Date(2022, 11, 30)

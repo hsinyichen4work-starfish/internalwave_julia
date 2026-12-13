@@ -115,6 +115,10 @@ const SOURCES = [
                 dt = 3 * 3600, what = "HYCOM 3-hourly fields"),
     "NCOM"  => (kind = :ncom, data = P.pdata * "NCOM_DATA_NC_2700/", prefix = "", moor = MOOR_2700,
                 dt = 3600, what = "NCOM hourly fields (tides averaged out)"),
+    # NCOM rerun with NAVGEM 0.18° atmospheric forcing (narwhal amazon-nestABC018g; raw files in
+    # /home/mbui/ModelOutput/NCOM/NCOMdata018, converted by input_file_make/ncom2nc_make.jl); same grid as NCOM
+    "NCOM018" => (kind = :ncom, data = P.pdata * "NCOM018_DATA_NC_2700/", prefix = "", moor = MOOR_2700,
+                  dt = 3600, what = "NCOM (NAVGEM 0.18°) hourly fields (tides averaged out)"),
 ]
 
 ## --- settings

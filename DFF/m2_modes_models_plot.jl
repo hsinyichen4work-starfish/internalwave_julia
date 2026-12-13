@@ -30,7 +30,7 @@ const DIRS = HOSTX == "expanse" ? ["/expanse/lustre/projects/uso102/hchen54/figu
 const OUTP = DIRS[1]
 include(FUNC * "grid_locate.jl"); include(FUNC * "fig_setup.jl"); include(FUNC * "plotting_fun.jl")
 
-const SRCS   = split(get(ENV, "M2P_SRC", "ROMS_HYCOMparent,ROMS_HYCOMdetide,ROMS_GLORYSparent,HYCOM,NCOM2700,GLORYS"), ",")
+const SRCS   = split(get(ENV, "M2P_SRC", "ROMS_HYCOMparent,ROMS_HYCOMdetide,ROMS_GLORYSparent,HYCOM,NCOM2700,NCOM018,GLORYS"), ",")
 const STRIDE = parse(Int, get(ENV, "M2P_STRIDE", "1"))     # which model files (_s<n>) and target thinning
 const SFX    = STRIDE > 1 ? "_s$STRIDE" : ""
 const CON    = get(ENV, "M2P_CON", "M2")
