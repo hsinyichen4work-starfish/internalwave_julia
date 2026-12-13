@@ -28,7 +28,7 @@ Output in DIRS[1]:
   m2_it_ssh_swot_maps_<SWOT>[_hp<s>].png   amplitude and Re Z: SWOT, HRET, the models (common area outlined)
   m2_it_ssh_swot_skill_<SWOT>.png     SS, SSn, |rho| and the amplitude ratio per model
 
-Settings: ITS_SRC models (default as m2_it_ssh.jl), ITS_SWOT version (s40_DUACS_kept, s40_DUACS_removed, s80_DUACS_kept,
+Settings: ITS_SRC models (default as m2_it_ssh.jl; GLORYS left out, it has no tides), ITS_SWOT version (s40_DUACS_kept, s40_DUACS_removed, s80_DUACS_kept,
   s80_DUACS_removed; default s40_DUACS_kept), ITS_HP model high-pass sigmas in km (default "0,40"), ITS_HMIN (200 m),
   ITS_NSMIN (60), ITS_EDGE (100 km), ITS_LAMBDA (1), ITS_OBS (folder of the cutouts)
 Usage: julia --project=. DFF/m2_it_ssh_swot.jl         (after m2_it_ssh.jl; on expanse it also reads aurelia's files)
@@ -46,7 +46,7 @@ const GRID = HOSTX == "expanse" ? "/expanse/lustre/projects/uso102/hchen54/new_d
                                   "/home/hsinyi/roms_data/new_design_fix/roms_grd_2700m_1104.nc"
 include(FUNC * "fig_setup.jl"); include(FUNC * "plotting_fun.jl")
 
-const SRCS   = split(get(ENV, "ITS_SRC", "ROMS_HYCOMparent,ROMS_HYCOMdetide,ROMS_GLORYSparent,HYCOM,NCOM2700,GLORYS"), ",")
+const SRCS   = split(get(ENV, "ITS_SRC", "ROMS_HYCOMparent,ROMS_HYCOMdetide,ROMS_GLORYSparent,HYCOM,NCOM2700,NCOM018"), ",")   # GLORYS: no tides
 const SWOTV  = get(ENV, "ITS_SWOT", "s40_DUACS_kept")
 const SIGMAS = parse.(Float64, split(get(ENV, "ITS_HP", "0,40"), ","))
 const HMIN   = parse(Float64, get(ENV, "ITS_HMIN", "200"))

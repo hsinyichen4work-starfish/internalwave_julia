@@ -23,7 +23,7 @@ Output, next to the mode files (DIRS[1]):
   m2_it_ssh_re_<CON>[_s<n>].png   Re Z of the sum (the wave field at V + u = 0), rows = models
 The SWOT comparison itself (box average to the SWOT grid, high-pass, skill) is the next step, on these files.
 
-Settings (environment): ITS_SRC models (default: every one with a mode file), ITS_CON constituent (M2, S2, N2; default M2),
+Settings (environment): ITS_SRC models (default: every tidal model; GLORYS has no tides), ITS_CON constituent (M2, S2, N2; default M2),
   ITS_STRIDE which mode files (_s<n>, default 1), ITS_HMIN m, columns shallower are left out of the maps / statistics (200)
 
 Usage (the ROMS and GLORYS mode files are on expanse, HYCOM / NCOM on aurelia, read from expanse over ~/aurelia):
@@ -40,7 +40,7 @@ const DIRS = HOSTX == "expanse" ? ["/expanse/lustre/projects/uso102/hchen54/figu
 const OUTP = DIRS[1]
 include(FUNC * "fig_setup.jl"); include(FUNC * "plotting_fun.jl")
 
-const SRCS   = split(get(ENV, "ITS_SRC", "ROMS_HYCOMparent,ROMS_HYCOMdetide,ROMS_GLORYSparent,HYCOM,NCOM2700,GLORYS"), ",")
+const SRCS   = split(get(ENV, "ITS_SRC", "ROMS_HYCOMparent,ROMS_HYCOMdetide,ROMS_GLORYSparent,HYCOM,NCOM2700,NCOM018"), ",")   # GLORYS: no tides
 const CON    = get(ENV, "ITS_CON", "M2")
 const STRIDE = parse(Int, get(ENV, "ITS_STRIDE", "1"))
 const SFX    = STRIDE > 1 ? "_s$STRIDE" : ""
