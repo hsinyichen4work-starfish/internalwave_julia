@@ -297,8 +297,10 @@ let
         h = only(filter(r -> r.model == "HRET26.4", rows)).s
         key in (:SS, :SSn, :absρ, :ratio) && hlines!(ax, [getfield(h, key)]; color = :black, linestyle = :dash, linewidth = 0.8)
         key == :ratio && hlines!(ax, [1.0]; color = :grey50, linewidth = 0.6)
-        p == 1 && axislegend(ax; labelsize = 7, framevisible = false, position = :lb, patchsize = (8, 8))
     end
+    Legend(fig[3, :], [PolyElement(color = gcol[g]) for g in eachindex(groups)],
+           ["vs $ref" * (σ > 0 ? ", HP $(round(Int, σ)) km" : "") for (σ, ref) in groups];
+           orientation = :horizontal, labelsize = 7, framevisible = false, patchsize = (8, 8), tellwidth = false)
     Label(fig[0, :], "M2 internal-tide SSH: models vs SWOT L3 ($SWOTV) and HRET v26.4, $(count(C)) cells of 0.05°\n" *
           "dashed: HRET vs SWOT" * (LAMBDA ? "; record-length corrected (√λ)" : ""), fontsize = 9, tellwidth = false)
     fname = OUTP * "m2_it_ssh_swot_skill_$(SWOTV).png"
