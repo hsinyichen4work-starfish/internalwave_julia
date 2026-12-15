@@ -24,6 +24,8 @@
 #   julia mooring_NCOM_extraction.jl transect     -> only the transect (same as: ... 15)
 #   julia mooring_NCOM_extraction.jl 2700m M2     -> M2 from the 2700 m grid (900m / 2700m can be
 #                                                    combined with any of the above; default: ncom_res)
+#   NCOM_RUN=018 julia mooring_NCOM_extraction.jl 2700m
+#                                              -> the NAVGEM 0.18° rerun: NCOM018_DATA_NC_2700/ -> NCOM018_mooring_2700/NCOM018_<name>.nc
 # or under a SLURM array job (#SBATCH --array=1-15) the task id picks the mooring
 # (15 = the transect); there, pass 900m / 2700m as the only argument, or set ncom_res below.
 
@@ -56,6 +58,11 @@ println("running with $(nworkers()) worker process(es)")
 @everywhere include("/home/hsinyi/Documents/Julia/function/interp_bry.jl")
 @everywhere include("/home/hsinyi/Documents/Julia/function/mooring_transect.jl")
 @everywhere ncom_res = $ncom_res
+ncom_run = get(ENV, "NCOM_RUN", "")                 # "" = the first NCOM run; "018" = the NAVGEM 0.18° rerun (2700 m only)
+ncom_run in ("", "018") || error("NCOM_RUN = $ncom_run, not empty or 018")
+ncom_run == "018" && ncom_res != "2700m" && error("NCOM_RUN=018 exists on the 2700 m grid only (pass 2700m)")
+@everywhere ncom_run = $ncom_run
+@everywhere ncom_tag = "NCOM" * ncom_run          # file prefix and folder name: NCOM / NCOM018
 
 @everywhere begin
 
@@ -68,8 +75,8 @@ println("running with $(nworkers()) worker process(es)")
         outdir      = "/home/hsinyi/roms_data/NCOM_mooring/"          # one file per mooring: NCOM_<name>.nc
     elseif ncom_res == "2700m"
         parent_grid = "/home/mbui/ModelOutput/NCOM/grid/ohgrd_1.nc"
-        datadir     = "/home/hsinyi/roms_data/NCOM_DATA_NC_2700/"
-        outdir      = "/home/hsinyi/roms_data/NCOM_mooring_2700/"
+        datadir     = "/home/hsinyi/roms_data/$(ncom_tag)_DATA_NC_2700/"
+        outdir      = "/home/hsinyi/roms_data/$(ncom_tag)_mooring_2700/"
     else
         error("Unknown ncom_res '$ncom_res'; choose 900m or 2700m")
     end
@@ -282,7 +289,7 @@ println("running with $(nworkers()) worker process(es)")
             println("$name: done $tag  ($(length(time_out)) records)")
         end
 
-        fname = joinpath(outdir, "NCOM_$(name).nc")
+        fname = joinpath(outdir, "$(ncom_tag)_$(name).nc")
         if tr !== nothing
             # transect: (z, x, time)
             save_transect(fname, tr, zout, time_out,
