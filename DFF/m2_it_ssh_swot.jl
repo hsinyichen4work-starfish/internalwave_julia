@@ -287,7 +287,7 @@ let
                                        (:absρ, "complex correlation |ρ|"), (:ratio, "rms amplitude ratio model / ref")))
         r_, c_ = fldmod1(p, 2)
         ax = Axis(fig[r_, c_]; title = title, titlesize = 9, titlegap = 2, xticklabelsize = 7, yticklabelsize = 7,
-                  xticks = (1:length(MODELS), [replace(m.src, "_" => "\n") for m in MODELS]))
+                  xticks = (1:length(MODELS), [replace(m.src, "_" => "\n", "parent" => "\nparent", "detide" => "\ndetide") for m in MODELS]))
         for (g, (σ, ref)) in enumerate(groups)
             key == :SSn && ref == "HRET" && continue
             y = [getfield(only(filter(r -> r.model == m.src && r.sigma == σ && r.ref == ref, rows)).s, key) for m in MODELS]
